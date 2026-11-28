@@ -148,7 +148,7 @@ SOURCES: dict[str, dict] = {
         "modality": "text_transcript",
         "lang": "sl",
     },
-    "rog_dia": {
+    "rog_dia_2s": {
         "path": "data/rog_dialog_v2_instance.jsonl",
         "reader": _reader_rog_dia_full,
         "family": "dialog_speech",
@@ -156,7 +156,7 @@ SOURCES: dict[str, dict] = {
         "lang": "sl",
     },
     "rog_dia_full": {
-        # Same JSONL as rog_dia; different reader → no 2 s duration filter.
+        # Same JSONL as rog_dia_2s; different reader → no 2 s duration filter.
         # Keep ~76 % of ROG that the 2 s floor drops. Used for the full-ROG rerun.
         "path": "data/rog_dialog_v2_instance.jsonl",
         "reader": _reader_rog_dia_unfiltered,
@@ -207,11 +207,11 @@ SOURCES: dict[str, dict] = {
 MIXTURES: dict[str, list[str]] = {
     "S":   ["parlasent_sl"],
     "P":   ["parlaspeech_si"],
-    "R":   ["rog_dia"],
+    "R":   ["rog_dia_2s"],
     "SP":  ["parlasent_sl", "parlaspeech_si"],
-    "SR":  ["parlasent_sl", "rog_dia"],
-    "PR":  ["parlaspeech_si", "rog_dia"],
-    "SPR": ["parlasent_sl", "parlaspeech_si", "rog_dia"],
+    "SR":  ["parlasent_sl", "rog_dia_2s"],
+    "PR":  ["parlaspeech_si", "rog_dia_2s"],
+    "SPR": ["parlasent_sl", "parlaspeech_si", "rog_dia_2s"],
     # Full-ROG variants — train on the unfiltered ROG. Launch with
     #   run_matrix.py --mixtures R_full SR_full PR_full SPR_full --use_gpu
     "R_full":   ["rog_dia_full"],
@@ -292,7 +292,7 @@ class Config:
     source_weights: dict = field(default_factory=dict)
     # Eval
     eval_sources: list = field(default_factory=lambda: [
-        "parlasent_sl", "parlaspeech_si", "rog_dia", "rog_dia_full",
+        "parlasent_sl", "parlaspeech_si", "rog_dia_2s", "rog_dia_full",
         "rog_dia_full_asr",
     ])
     best_metric: str = "spearman"  # dev metric for best-epoch pick

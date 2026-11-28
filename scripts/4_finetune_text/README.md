@@ -50,7 +50,7 @@ python3 scripts/4_finetune_text/run_matrix.py --mode full --use_gpu \
 ```
 
 Every `_full` cell evaluates on four test sets: `parlasent_sl`, `parlaspeech_si`,
-`rog_dia` (2 s-filtered — apples-to-apples with the stable matrix), and `rog_dia_full`
+`rog_dia_2s` (2 s-filtered — apples-to-apples with the stable matrix), and `rog_dia_full`
 (unfiltered — the new picture). Compare with:
 
 ```bash

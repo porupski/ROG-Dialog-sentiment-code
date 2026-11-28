@@ -33,7 +33,7 @@ BACKBONES_ORDER = [
 ]
 MIXTURES_ORDER = ["S", "P", "R", "SP", "SR", "PR", "SPR",
                   "R_full", "SR_full", "PR_full", "SPR_full"]
-TEST_SOURCES_ORDER = ["parlasent_sl", "parlaspeech_si", "rog_dia", "rog_dia_full"]
+TEST_SOURCES_ORDER = ["parlasent_sl", "parlaspeech_si", "rog_dia_2s", "rog_dia_full"]
 LABELS_3 = ["negative", "neutral", "positive"]
 
 
@@ -247,14 +247,14 @@ def best_cells(cells: list[dict], metric: str, exclude_self_labeled: bool = Fals
 
 def transfer_gap(cells: list[dict]) -> list[tuple[str, float, float, float]]:
     """For each backbone's S-only cell (trained on ParlaSent-SL only), compute the gap
-    between parlasent_sl test and rog_dia test using R². Returns [(backbone, r2_sl, r2_rog, gap)]."""
+    between parlasent_sl test and rog_dia_2s test using R². Returns [(backbone, r2_sl, r2_rog, gap)]."""
     rows = []
     for bb in BACKBONES_ORDER:
         c = next((x for x in cells if x["backbone_short"] == bb and x["mixture"] == "S"), None)
         if c is None:
             continue
         sl = (c["metrics_by_test"].get("parlasent_sl") or {}).get("r2")
-        rog = (c["metrics_by_test"].get("rog_dia") or {}).get("r2")
+        rog = (c["metrics_by_test"].get("rog_dia_2s") or {}).get("r2")
         if sl is None or rog is None:
             continue
         rows.append((bb, sl, rog, sl - rog))
@@ -313,9 +313,9 @@ def write_report(meta: dict, cells: list[dict], out_path: Path,
     if gap:
         md_lines.append("## Parliament → dialogue R² gap (S-only cells)")
         md_lines.append("")
-        md_lines.append("Trained on ParlaSent-SL alone; delta between parlasent_sl test and rog_dia test.")
+        md_lines.append("Trained on ParlaSent-SL alone; delta between parlasent_sl test and rog_dia_2s test.")
         md_lines.append("")
-        md_lines.append("| backbone | R² @ parlasent_sl | R² @ rog_dia | Δ |")
+        md_lines.append("| backbone | R² @ parlasent_sl | R² @ rog_dia_2s | Δ |")
         md_lines.append("|---|---|---|---|")
         for bb, sl, rog, d in gap:
             md_lines.append(f"| `{bb}` | {sl:+.3f} | {rog:+.3f} | {d:+.3f} |")
