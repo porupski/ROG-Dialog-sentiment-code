@@ -126,6 +126,27 @@ def _row_parlaspeech(row: dict) -> dict | None:
     }
 
 
+def _row_parlaspeech_matched(row: dict) -> dict | None:
+    """ParlaSpeech-SI subsampled + duration/WPS-matched to ROG (flat schema).
+    Used by `Pm` / `PmR_full` / `SPmR_full*` mixtures — the P actually fed into
+    the fine-tune matrix, in contrast to the 735 k-row full ParlaSpeech above."""
+    s6_raw = row.get("sentiment_6")
+    s3_raw = row.get("label_3")
+    if s6_raw is None and s3_raw is None:
+        return None
+    dur = row.get("duration")
+    try:
+        dur = float(dur) if dur is not None else None
+    except (TypeError, ValueError):
+        dur = None
+    return {
+        "text":     row.get("text", "") or "",
+        "duration": dur,
+        "sent_6":   PARLASPEECH_6_TO_CANON.get(s6_raw) if s6_raw else None,
+        "sent_3":   s3_raw if s3_raw in LABELS_3 else None,
+    }
+
+
 def _rog_2s_filter(entry: dict) -> bool:
     """Chapter-4 R-mixture rule: keep rows with 2 <= duration <= 20 s."""
     d = entry.get("duration")
@@ -140,6 +161,13 @@ SLICES: list[tuple[str, str, callable, callable | None]] = [
     ("parlasent_sl",      "data/parlasent_sl_instance.jsonl",              _row_parlasent,  None),
     ("parlaspeech_si",    "data/parlaspeech_v4_si_utterance_instance_full.jsonl",
                                                                            _row_parlaspeech, None),
+    # The actually-trained-on P: subsampled + duration/WPS-matched to ROG scale.
+    # `parlaspeech_si` above is the full pool (never flowed into the fine-tune);
+    # `parlaspeech_si_matched_to_rog` is what the Pm / PmR_full / SPmR_full*
+    # mixtures see.
+    ("parlaspeech_si_matched_to_rog",
+                          "data/parlaspeech_v4_si_matched_to_rog.jsonl",
+                                                                           _row_parlaspeech_matched, None),
 ]
 
 
@@ -273,10 +301,12 @@ def main():
     print(f"[write] {md_path}")
 
     for r in rows:
+        wm = r["words"]["mean"]
+        wm_s = f"{wm:.1f}" if wm is not None else "—"
         print(
-            f"  {r['test_source']:>18s}  n={r['n_instances']:>6d}  "
+            f"  {r['test_source']:>32s}  n={r['n_instances']:>6d}  "
             f"total_words={r['total_words']:>8d}  "
-            f"words_mean={r['words']['mean']:.1f}"
+            f"words_mean={wm_s}"
         )
 
 
