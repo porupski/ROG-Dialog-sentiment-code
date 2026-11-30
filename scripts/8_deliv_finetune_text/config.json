@@ -1,0 +1,53 @@
+{
+  "_readme": [
+    "Defaults for finetune.py. Every key must name a real Config field in finetune.py",
+    "(typos are hard errors). CLI flags override these at runtime.",
+    "",
+    "Backbones in scope:",
+    "  - FacebookAI/xlm-roberta-large   (XLM-R-L base)",
+    "  - classla/xlm-r-parlasent        (XLM-R + Slovenian parliamentary + ParlaSent FT)",
+    "",
+    "Training inputs (--train-input):",
+    "  GOLD = rog_dia_full                           (unfiltered gold ROG)",
+    "  ASR  = rog_dia_full_asr                       (unfiltered Chirp 3 ROG)",
+    "  GA   = rog_dia_full + rog_dia_full_asr        (same rows, label preserved)",
+    "",
+    "Five fixed eval sets, always:",
+    "  rog_dia_full, rog_dia_2s, rog_dia_full_asr, parlasent_sl, parlaspeech_matched",
+    "",
+    "best_dev_source — TENTATIVE: rog_dia_full_asr (ASR-matched, deployment surface).",
+    "  TODO: Ivan to confirm at write-up time; alternative = rog_dia_full.",
+    "",
+    "warmup is now expressed as a fraction of total training steps (warmup_fraction),",
+    "resolved to warmup_steps at train-time inside finetune.py. We do not use the",
+    "transformers warmup_ratio argument."
+  ],
+
+  "backbone": "FacebookAI/xlm-roberta-large",
+  "train_input": "GA",
+
+  "max_length": 128,
+  "batch_size": 32,
+  "grad_accum": 1,
+  "learning_rate": 8e-6,
+  "num_epochs": 4,
+  "weight_decay": 0.01,
+  "max_grad_norm": 1.0,
+  "warmup_fraction": 0.10,
+  "dataloader_num_workers": 2,
+  "seed": 42,
+
+  "dev_sources": ["rog_dia_full", "rog_dia_full_asr"],
+  "best_dev_source": "rog_dia_full_asr",
+  "best_metric": "macro_f1_3cls",
+
+  "eval_sources": [
+    "rog_dia_full",
+    "rog_dia_2s",
+    "rog_dia_full_asr",
+    "parlasent_sl",
+    "parlaspeech_matched"
+  ],
+
+  "out_dir": "runs_8/cell"
+}
