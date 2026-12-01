@@ -28,11 +28,11 @@
   "test_source_axis": {
     "parlasent_sl":   ["text_words"],
     "parlaspeech_si": ["audio_sec", "text_words"],
-    "rog_dia":        ["audio_sec", "text_words"]
+    "rog_dia_2s":        ["audio_sec", "text_words"]
   },
 
   "source_metadata": {
-    "rog_dia": {
+    "rog_dia_2s": {
       "path": "data/rog_dialog_v2_instance.jsonl",
       "audio_field_pair": ["start_t", "end_t"]
     },
