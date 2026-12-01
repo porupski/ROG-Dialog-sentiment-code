@@ -70,7 +70,9 @@ def scan_cells(sweep_dir: Path) -> list[dict]:
 
 
 def _step_of(tag: str) -> str:
-    for pfx, step in (("01_", "1"), ("02a_", "2a"), ("02b_", "2b"), ("03_", "3")):
+    for pfx, step in (("01_", "1"), ("02a_", "2a"), ("02b_", "2b"),
+                      ("03_", "3"), ("04_", "4"), ("05_", "5"),
+                      ("noisebar_", "N"), ("final_", "F")):
         if tag.startswith(pfx):
             return step
     return "?"
@@ -179,11 +181,61 @@ def _fmt_lr(lr):
     return f"{lr:g}".replace("e-0", "e-").replace("e+0", "e+")
 
 
+def render_grid_section(cells_in_step, metric, anchor_src, title):
+    """Render a ParlaSent epoch×LR grid (step 4/5) as a table + champion line."""
+    L = [f"## {title}", ""]
+    if not cells_in_step:
+        L.extend(["_(no cells in this step)_", ""])
+        return L
+    epochs = sorted({c["summary"]["config"]["num_epochs"] for c in cells_in_step})
+    lrs    = sorted({c["summary"]["config"]["learning_rate"] for c in cells_in_step})
+
+    def _cell(e, lr):
+        for c in cells_in_step:
+            cfg = c["summary"]["config"]
+            if cfg["num_epochs"] == e and cfg["learning_rate"] == lr:
+                return c
+        return None
+
+    L.append(f"Values = `{metric}` on `{anchor_src}`.")
+    L.append("")
+    L.append("| epochs \\ lr | " + " | ".join(_fmt_lr(lr) for lr in lrs) + " |")
+    L.append("|---|" + "|".join("---:" for _ in lrs) + "|")
+    for e in epochs:
+        row = [str(e)]
+        for lr in lrs:
+            c = _cell(e, lr)
+            v = _metrics_for(c["summary"], anchor_src).get(metric) if c else None
+            row.append(_fmt(v))
+        L.append("| " + " | ".join(row) + " |")
+    L.append("")
+
+    champ = pick_step3_champion(cells_in_step, metric, anchor_src)
+    if champ:
+        c = champ["cell"]; cfg = c["summary"]["config"]
+        L.append(f"**Champion by `{metric}` on `{anchor_src}`:** "
+                 f"`{c['tag']}` → value = **{_fmt(champ['value'])}**")
+        L.append("")
+        L.append("| Eval set | n | F1_3 | F1_6 | MAE | ρ |")
+        L.append("|---|---:|---:|---:|---:|---:|")
+        for src in EVAL_SETS_ORDER:
+            m = _metrics_for(c["summary"], src)
+            L.append(f"| {EVAL_SET_SHORT[src]} | {m.get('n','—')} | "
+                     f"{_fmt(m.get('macro_f1_3cls'))} | {_fmt(m.get('macro_f1_6cls'))} | "
+                     f"{_fmt(m.get('mae'))} | {_fmt(m.get('spearman'))} |")
+        L.append("")
+    return L
+
+
 def render_summary_md(cells, metric, anchor_src):
     step1 = [c for c in cells if c["step"] == "1"]
     step2a = [c for c in cells if c["step"] == "2a"]
     step2b = [c for c in cells if c["step"] == "2b"]
     step3 = [c for c in cells if c["step"] == "3"]
+    step4 = [c for c in cells if c["step"] == "4"]
+    step5 = [c for c in cells if c["step"] == "5"]
+    stepN = [c for c in cells if c["step"] == "N"]
+    stepF = [c for c in cells if c["step"] == "F"]
 
     L = []
     L.append(f"# Sweep report · primary metric = `{metric}`")
@@ -290,6 +342,44 @@ def render_summary_md(cells, metric, anchor_src):
             L.append("")
     else:
         L.append("_(no step-3 cells found)_")
+        L.append("")
+
+    # Step 4 / 5 — ParlaSent grids (if present)
+    if step4:
+        L.extend(render_grid_section(
+            step4, metric, anchor_src,
+            "Step 4 — ParlaSent + GOLD · epoch × LR grid (+ e10 extension)"))
+    if step5:
+        L.extend(render_grid_section(
+            step5, metric, anchor_src,
+            "Step 5 — ParlaSent + ASR · epoch × LR grid (+ e10 extension)"))
+
+    # Noise bar (if present)
+    if stepN:
+        L.append("## Noise-bar seeds (extra runs at the champion cell)")
+        L.append("")
+        L.append("| run_tag | " + " | ".join(EVAL_SET_SHORT[s] for s in EVAL_SETS_ORDER) + " |")
+        L.append("|---|" + "|".join("---:" for _ in EVAL_SETS_ORDER) + "|")
+        for c in stepN:
+            row = [c["tag"]]
+            for src in EVAL_SETS_ORDER:
+                v = _metrics_for(c["summary"], src).get(metric)
+                row.append(_fmt(v))
+            L.append("| " + " | ".join(row) + " |")
+        L.append("")
+
+    # Final publishable run (if present)
+    if stepF:
+        L.append("## Final publishable run")
+        L.append("")
+        L.append("| run_tag | " + " | ".join(EVAL_SET_SHORT[s] for s in EVAL_SETS_ORDER) + " |")
+        L.append("|---|" + "|".join("---:" for _ in EVAL_SETS_ORDER) + "|")
+        for c in stepF:
+            row = [c["tag"]]
+            for src in EVAL_SETS_ORDER:
+                v = _metrics_for(c["summary"], src).get(metric)
+                row.append(_fmt(v))
+            L.append("| " + " | ".join(row) + " |")
         L.append("")
 
     # Confusion wall note
