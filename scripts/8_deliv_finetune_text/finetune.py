@@ -139,6 +139,22 @@ SOURCES = {
         "path": "data/parlaspeech_v4_si_matched_to_rog.jsonl",
         "reader": _reader_parlaspeech_matched,
     },
+    # Context-windowed gold ROG (per-side-word window, [SPK*] / [TARGET] markers).
+    # Same label as the plain gold row; just row['text'] is the rendered multi-turn
+    # window. Built by data_prep/prep_rog_context.py --W {10,20,30}. Training with
+    # these needs a larger max_length (~320 covers W=30).
+    "rog_dia_full_ctxw10": {
+        "path": "data/rog_dialog_v2_instance_ctxw10.jsonl",
+        "reader": _reader_rog_full,
+    },
+    "rog_dia_full_ctxw20": {
+        "path": "data/rog_dialog_v2_instance_ctxw20.jsonl",
+        "reader": _reader_rog_full,
+    },
+    "rog_dia_full_ctxw30": {
+        "path": "data/rog_dialog_v2_instance_ctxw30.jsonl",
+        "reader": _reader_rog_full,
+    },
 }
 
 
@@ -146,9 +162,13 @@ SOURCES = {
 # Training-input registry — ROG-only mixtures for the deliverable.
 # ---------------------------------------------------------------------------
 TRAIN_INPUTS = {
-    "GOLD": ["rog_dia_full"],
-    "ASR":  ["rog_dia_full_asr"],
-    "GA":   ["rog_dia_full", "rog_dia_full_asr"],
+    "GOLD":        ["rog_dia_full"],
+    "ASR":         ["rog_dia_full_asr"],
+    "GA":          ["rog_dia_full", "rog_dia_full_asr"],
+    # Context-windowed gold variants for the final context sweep.
+    "GOLD_CTXW10": ["rog_dia_full_ctxw10"],
+    "GOLD_CTXW20": ["rog_dia_full_ctxw20"],
+    "GOLD_CTXW30": ["rog_dia_full_ctxw30"],
 }
 
 
@@ -622,6 +642,9 @@ def main():
     p.add_argument("--lr", type=float)
     p.add_argument("--seed", type=int)
     p.add_argument("--batch-size", type=int)
+    p.add_argument("--max-length", type=int,
+                   help="Token truncation cap. 128 for plain text; 320 covers context "
+                        "windows up to W=30.")
     p.add_argument("--best-dev-source", choices=list(SOURCES))
     p.add_argument("--out", "-o", default=None)
     p.add_argument("--run-tag", default=None)
@@ -643,6 +666,7 @@ def main():
     if args.lr is not None:              cfg.learning_rate = args.lr
     if args.seed is not None:            cfg.seed = args.seed
     if args.batch_size is not None:      cfg.batch_size = args.batch_size
+    if args.max_length is not None:      cfg.max_length = args.max_length
     if args.best_dev_source is not None: cfg.best_dev_source = args.best_dev_source
     if args.eval_only:                   cfg.eval_only = True
     if args.keep_model:                  cfg.keep_model = True

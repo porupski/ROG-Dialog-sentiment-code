@@ -72,6 +72,7 @@ def scan_cells(sweep_dir: Path) -> list[dict]:
 def _step_of(tag: str) -> str:
     for pfx, step in (("01_", "1"), ("02a_", "2a"), ("02b_", "2b"),
                       ("03_", "3"), ("04_", "4"), ("05_", "5"),
+                      ("06_", "6"),
                       ("noisebar_", "N"), ("final_", "F")):
         if tag.startswith(pfx):
             return step
@@ -234,6 +235,7 @@ def render_summary_md(cells, metric, anchor_src):
     step3 = [c for c in cells if c["step"] == "3"]
     step4 = [c for c in cells if c["step"] == "4"]
     step5 = [c for c in cells if c["step"] == "5"]
+    step6 = [c for c in cells if c["step"] == "6"]
     stepN = [c for c in cells if c["step"] == "N"]
     stepF = [c for c in cells if c["step"] == "F"]
 
@@ -353,6 +355,32 @@ def render_summary_md(cells, metric, anchor_src):
         L.extend(render_grid_section(
             step5, metric, anchor_src,
             "Step 5 — ParlaSent + ASR · epoch × LR grid (+ e10 extension)"))
+
+    # Step 6 — context window ablation (if present)
+    if step6:
+        L.append("## Step 6 — ParlaSent + GOLD · context window ablation")
+        L.append("")
+        L.append("Recipe fixed at e4 / lr8e-6 / s42. Compare these rows to the "
+                 "sweep-2 step-4 champion (W=0) F1_3 = 0.467 on ROG-asr-full.")
+        L.append("")
+        L.append("| Train input | " + " | ".join(EVAL_SET_SHORT[s] for s in EVAL_SETS_ORDER) + " |")
+        L.append("|---|" + "|".join("---:" for _ in EVAL_SETS_ORDER) + "|")
+        for c in step6:
+            ti = c["summary"].get("config", {}).get("train_input", "?")
+            row = [ti]
+            for src in EVAL_SETS_ORDER:
+                v = _metrics_for(c["summary"], src).get(metric)
+                row.append(_fmt(v))
+            L.append("| " + " | ".join(row) + " |")
+        L.append("")
+        # champion on the anchor
+        champ = pick_step3_champion(step6, metric, anchor_src)
+        if champ:
+            c = champ["cell"]
+            L.append(f"**Context champion by `{metric}` on `{anchor_src}`:** "
+                     f"`{c['tag']}` → value = **{_fmt(champ['value'])}**  "
+                     f"(baseline W=0 from sweep 2 = 0.467 — compare).")
+            L.append("")
 
     # Noise bar (if present)
     if stepN:
