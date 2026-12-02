@@ -672,7 +672,9 @@ def main():
     if args.keep_model:                  cfg.keep_model = True
     if args.run_tag is not None:         cfg.run_tag = args.run_tag
 
-    out_dir = Path(args.out) if args.out else (ROOT / cfg.out_dir)
+    # Resolve to absolute so pred_path.relative_to(root) later works even when
+    # the caller passed a relative --out like `runs_8/final_xxx`.
+    out_dir = (Path(args.out) if args.out else (ROOT / cfg.out_dir)).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
     summary = run(cfg, ROOT, out_dir)

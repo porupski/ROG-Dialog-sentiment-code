@@ -382,13 +382,30 @@ def render_summary_md(cells, metric, anchor_src):
                      f"(baseline W=0 from sweep 2 = 0.467 — compare).")
             L.append("")
 
-    # Noise bar (if present)
-    if stepN:
-        L.append("## Noise-bar seeds (extra runs at the champion cell)")
+    # Noise bar + final — these are the n-seed sample at the champion cell.
+    # Dedupe by seed: if `final_s42` and `noisebar_s42` both exist (same
+    # deterministic result), keep the `final_` cell and drop the noise-bar
+    # duplicate so mean/σ aren't skewed.
+    seen_seeds = set()
+    seed_cells = []
+    for c in stepF + stepN:   # stepF first → priority
+        seed = c["summary"].get("config", {}).get("seed")
+        if seed in seen_seeds:
+            continue
+        seen_seeds.add(seed)
+        seed_cells.append(c)
+    # Re-sort by seed ascending for display stability.
+    seed_cells.sort(key=lambda c: c["summary"].get("config", {}).get("seed", 0))
+    if seed_cells:
+        L.append("## Seed noise bar (n = " + str(len(seed_cells)) + ")")
+        L.append("")
+        L.append("Per-run F1_3 then per-eval-set mean ± std across seeds. "
+                 "The published checkpoint is whichever `final_*` cell "
+                 "has `--keep-model` saved.")
         L.append("")
         L.append("| run_tag | " + " | ".join(EVAL_SET_SHORT[s] for s in EVAL_SETS_ORDER) + " |")
         L.append("|---|" + "|".join("---:" for _ in EVAL_SETS_ORDER) + "|")
-        for c in stepN:
+        for c in seed_cells:
             row = [c["tag"]]
             for src in EVAL_SETS_ORDER:
                 v = _metrics_for(c["summary"], src).get(metric)
@@ -396,18 +413,34 @@ def render_summary_md(cells, metric, anchor_src):
             L.append("| " + " | ".join(row) + " |")
         L.append("")
 
-    # Final publishable run (if present)
-    if stepF:
-        L.append("## Final publishable run")
-        L.append("")
-        L.append("| run_tag | " + " | ".join(EVAL_SET_SHORT[s] for s in EVAL_SETS_ORDER) + " |")
+        # Mean ± std per eval set across the n cells.
+        import math
+        L.append("| summary | " + " | ".join(EVAL_SET_SHORT[s] for s in EVAL_SETS_ORDER) + " |")
         L.append("|---|" + "|".join("---:" for _ in EVAL_SETS_ORDER) + "|")
-        for c in stepF:
-            row = [c["tag"]]
-            for src in EVAL_SETS_ORDER:
-                v = _metrics_for(c["summary"], src).get(metric)
-                row.append(_fmt(v))
-            L.append("| " + " | ".join(row) + " |")
+        means, stds = ["mean"], ["std"]
+        both = ["mean ± σ"]
+        for src in EVAL_SETS_ORDER:
+            vals = [_metrics_for(c["summary"], src).get(metric) for c in seed_cells]
+            vals = [v for v in vals if v is not None]
+            if len(vals) >= 2:
+                m = sum(vals) / len(vals)
+                var = sum((v - m) ** 2 for v in vals) / (len(vals) - 1)  # sample std
+                s = math.sqrt(var)
+                means.append(f"{m:.3f}")
+                stds.append(f"{s:.3f}")
+                both.append(f"{m:.3f} ± {s:.3f}")
+            elif len(vals) == 1:
+                means.append(f"{vals[0]:.3f}")
+                stds.append("—")
+                both.append(f"{vals[0]:.3f} ± —")
+            else:
+                means.append("—"); stds.append("—"); both.append("—")
+        L.append("| " + " | ".join(means) + " |")
+        L.append("| " + " | ".join(stds) + " |")
+        L.append("| " + " | ".join(both) + " |")
+        L.append("")
+        L.append("Copy the `mean ± σ` row into the headline table in "
+                 "`published_models/rogsent-sl/README.md`.")
         L.append("")
 
     # Confusion wall note
