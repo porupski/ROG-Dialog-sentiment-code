@@ -48,7 +48,7 @@ PARLASENT6_TO_OURS = {
 }
 
 SOURCES: dict[str, dict] = {
-    "rog_dia": {
+    "rog_dia_2s": {
         "path": "data/rog_dialog_v2_instance.jsonl",
         "has_audio": True,
         "family": "dialogue",
@@ -88,7 +88,7 @@ def _extract_row(src_name: str, row: dict) -> dict | None:
     text = row.get("text") or row.get("sentence") or ""
     out["word_count"] = len(text.split()) if text else 0
 
-    if src_name == "rog_dia":
+    if src_name == "rog_dia_2s":
         labels = row.get("labels") or {}
         out["label6"] = labels.get("sentiment")
         s = row.get("start_t")

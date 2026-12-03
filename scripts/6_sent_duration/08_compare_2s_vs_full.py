@@ -9,7 +9,7 @@ one-screen markdown table pairing R↔R_full, SR↔SR_full, PR↔PR_full, SPR↔
 each backbone.
 
 Comparisons shown:
-  1. Train effect, same test (rog_dia, 2 s-filtered) — did training on full ROG help on
+  1. Train effect, same test (rog_dia_2s, 2 s-filtered) — did training on full ROG help on
      the comparable test? This is the apples-to-apples contrast.
   2. Full-test picture (rog_dia_full) — only the _full cells can produce this. Baselines
      are read from runs/baselines/baselines_rog_test_full.md if present.
@@ -92,8 +92,8 @@ def render(filtered_root: Path, full_root: Path, baselines: dict) -> str:
         for (mx, mx_full) in MIXTURE_PAIRS:
             a_sum = load_summary(filtered_root / f"{bb}__{mx}")
             b_sum = load_summary(full_root / f"{bb}__{mx_full}")
-            a = cell_metrics(a_sum, "rog_dia")
-            b = cell_metrics(b_sum, "rog_dia")
+            a = cell_metrics(a_sum, "rog_dia_2s")
+            b = cell_metrics(b_sum, "rog_dia_2s")
             f3a, f3b, d3 = fmt_pair(a["macro_f1_3cls"], b["macro_f1_3cls"])
             f6a, f6b, d6 = fmt_pair(a["macro_f1_6cls"], b["macro_f1_6cls"])
             r2a, r2b, dr2 = fmt_pair(a["r2"], b["r2"])
@@ -148,11 +148,11 @@ def render(filtered_root: Path, full_root: Path, baselines: dict) -> str:
     L.append("## 3 · Winner suggestion")
     L.append("Pick the deliverable cell by argmax F1_3 on whichever test the bossman cares about.")
     L.append("")
-    for test_src, label in [("rog_dia", "Filtered test (matches the HTML's current Section 2)"),
+    for test_src, label in [("rog_dia_2s", "Filtered test (matches the HTML's current Section 2)"),
                             ("rog_dia_full", "Full test (the new picture)")]:
         candidates = []
         for bb in BACKBONES:
-            # Pull from both matrices: filtered for rog_dia, full for both test sets
+            # Pull from both matrices: filtered for rog_dia_2s, full for both test sets
             for mx in ("R", "SR", "PR", "SPR"):
                 s = load_summary(filtered_root / f"{bb}__{mx}")
                 m = cell_metrics(s, test_src)

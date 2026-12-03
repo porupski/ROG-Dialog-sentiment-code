@@ -28,7 +28,7 @@ ROOT = HERE.parent.parent
 
 BACKBONES_ORDER = ["xlm-roberta-large", "xlm-r-parla", "xlm-r-parlasent"]
 MIXTURES_ORDER = ["S", "P", "R", "SP", "SR", "PR", "SPR"]
-TEST_SOURCES_ORDER = ["parlasent_sl", "parlaspeech_si", "rog_dia"]
+TEST_SOURCES_ORDER = ["parlasent_sl", "parlaspeech_si", "rog_dia_2s"]
 AXES_ORDER = ["audio_sec", "text_words"]
 SELF_LABELED_BB = "xlm-r-parlasent"
 

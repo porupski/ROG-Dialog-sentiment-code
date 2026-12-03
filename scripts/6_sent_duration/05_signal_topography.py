@@ -19,7 +19,7 @@ Outputs: <matrix_dir>/sent_duration/topography/*.png
 Usage:
   python3 scripts/6_sent_duration/05_signal_topography.py \\
       misc/run_results/finetune_20261113_162724 \\
-      --sources rog_dia parlaspeech_si \\
+      --sources rog_dia_2s parlaspeech_si \\
       --k 4
 """
 
@@ -46,7 +46,7 @@ from utils_sent_dur import (  # noqa: E402
 )
 
 
-DEFAULT_SOURCES = ("rog_dia", "parlaspeech_si")
+DEFAULT_SOURCES = ("rog_dia_2s", "parlaspeech_si")
 
 
 def _try_plt():
@@ -205,7 +205,7 @@ def main():
     p.add_argument("matrix_dir", type=Path)
     p.add_argument("--config", type=Path, default=HERE / "config.json")
     p.add_argument("--sources", nargs="+", default=list(DEFAULT_SOURCES),
-                   choices=["rog_dia", "parlaspeech_si"],
+                   choices=["rog_dia_2s", "parlaspeech_si"],
                    help="which test sources to produce topographies for")
     p.add_argument("--k", type=int, default=4,
                    help="grid size (K × K equal-count bins). Default 4.")

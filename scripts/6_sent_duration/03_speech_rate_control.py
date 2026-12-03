@@ -62,7 +62,7 @@ from utils_sent_dur import (  # noqa: E402
 )
 
 
-DEFAULT_TEST_SOURCE = "rog_dia"
+DEFAULT_TEST_SOURCE = "rog_dia_2s"
 
 
 def _try_plt():
@@ -106,7 +106,7 @@ def main():
                    help="override config.json min_bin_n for within-quartile slices. "
                         "Default: use config value (25).")
     p.add_argument("--test_source", default=DEFAULT_TEST_SOURCE,
-                   choices=["rog_dia", "parlaspeech_si"],
+                   choices=["rog_dia_2s", "parlaspeech_si"],
                    help="test source to run the WPS control on. Requires both "
                         "audio_sec and text_words to be available for the source.")
     args = p.parse_args()
