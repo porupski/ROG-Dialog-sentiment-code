@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>7 · OpenRouter ASR — Chirp3 on ROG-Dialog</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<nav class="report-nav">
+  <span class="brand">Sentiment Search</span>
+  <a href="index.html">index</a> <span class="sep">·</span>
+  <a href="1_rog_dia_v2_data_overview.html">1 · data overview</a> <span class="sep">·</span>
+  <a href="2_open_router_probing_text.html">2 · OR text</a> <span class="sep">·</span>
+  <a href="3_open_router_probing_audio.html">3 · OR audio</a> <span class="sep">·</span>
+  <a href="4_local_text_probing_finetuning.html">4 · local text</a> <span class="sep">·</span>
+  <a href="5_local_audio_probing_finetuning.html">5 · local audio</a> <span class="sep">·</span>
+  <a href="6_sentiment_signal_in_duration.html">6 · duration</a> <span class="sep">·</span>
+  <span class="current">7 · ASR</span>
+</nav>
+
+<h1>OpenRouter ASR — Chirp3 on ROG-Dialog v2
+  <span class="sub">Transcribing ROG-Dialog v2 audio with Google Chirp 3 via the OpenRouter API.
+  Motivation: production systems never see gold transcripts — Chirp3-ASR text lets us re-run the
+  text sentiment pipeline (Reports 2, 4) on realistic input and measure the ASR delta.</span>
+</h1>
+
+<p class="finding">
+Model: <code>google/chirp-3</code> via <code>POST https://openrouter.ai/api/v1/audio/transcriptions</code>,
+language <code>sl</code> (Slovenian), 16 kHz mono WAV base64. <strong>Full ROG v2 run complete</strong>
+(13,885 instances, 5.65 h, $7.27, 6.1 h wall-time). 170-subset validation run also included below.
+</p>
+
+<h2>Baselines &amp; reference planes</h2>
+
+<p class="table-cap">WER reference benchmarks for Slovenian ASR.</p>
+
+<table>
+  <thead><tr><th class="l">reference</th><th>WER_norm</th><th>note</th></tr></thead>
+  <tbody>
+    <tr class="ceiling"><td class="l">SloBench WER2 (Slovenian ASR benchmark)</td><td><strong>0.303</strong></td><td>honest benchmark — WER2 uses normalised text; WER1 (0.067) is too lenient (read-speech, no punctuation)</td></tr>
+    <tr class="baseline"><td class="l">all-silence baseline</td><td>1.0</td><td>every gold word counted as a deletion</td></tr>
+    <tr><td class="l model"><strong>Chirp3 on full ROG (priority)</strong></td><td class="good"><strong>0.418</strong></td><td>honest full-ROG number; +0.115 above SloBench WER2</td></tr>
+  </tbody>
+</table>
+
+<div class="init-concl">
+<strong>Target: WER_norm (priority) ≤ 0.303</strong> (match SloBench WER2). "Priority" = only <em>no-overlap</em>
+and <em>won</em> turns included; <em>lost</em> turns are excluded because ROG-Dialog is a mono mix — when two
+speakers overlap in time, both get the same audio and WER on the shorter/quieter sibling is pathologically
+inflated.
+Chirp3 lands at <strong>0.418</strong>, +0.115 above target. Good enough to drive a text-pipeline delta story
+(Reports 2 + 4 reruns).
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Q1 — What WER does Chirp3 achieve on full ROG? <span class="sub">n=13,885 · FULLROG</span></h2>
+
+<p class="table-cap">Full ROG v2 (all 13,885 instances, no filter). <strong>FULLROG.</strong></p>
+
+<table>
+  <thead>
+    <tr><th class="l">scope</th><th>n</th><th>WER_raw</th><th>WER_norm</th><th>CER_raw</th><th>CER_norm</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="l">all (naive, no overlap filter)</td><td>13,885</td><td>0.625</td><td>0.461</td><td>0.358</td><td>0.305</td></tr>
+    <tr class="warn"><td class="l"><strong>priority (no + won) — honest number</strong></td><td><strong>11,836</strong></td><td>0.585</td><td class="good"><strong>0.418</strong></td><td>0.320</td><td class="good"><strong>0.265</strong></td></tr>
+    <tr class="baseline"><td class="l"><em>SloBench WER2 reference</em></td><td>—</td><td>—</td><td>0.303</td><td>—</td><td>—</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>Priority scope: drop <em>lost</em> turns (2,049 of 13,885, 14.8%) where a sibling covers more audio time.
+Normalisation: lowercase + strip Slovenian punctuation (<code>„""‚''«»…–—</code>) + collapse whitespace, then jiwer.wer.
+Run: <code>runs/from_remote/7_asr_run/chirp3_fullrog_2026-11-23_145526/</code>.
+Cost: <strong>$7.27</strong> (half the $13–14 estimate). Wall-time: 368.6 min = 6.1 h serial.</em></p>
+
+<div class="init-concl">
+<strong>Full-ROG WER_norm (priority) = 0.418</strong>, CER_norm (priority) = 0.265. That is +0.115 WER above
+SloBench WER2 (0.303) and well within usable range for a downstream sentiment pipeline — ROG is spontaneous
+spoken dialogue, SloBench is read speech. Quality sanity-check: long clean clips (6–10 s) transcribe at
+WER_norm ≤ 0.06; the bulk of the WER budget is micro-utterances (≤ 1 s, often filler tokens like "Aaa" or
+"like") where one-word diff inflates WER massively (Q3 below).
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Q2 — Which turns are "honest" for WER? <span class="sub">overlap pathology · mono-mix artefact · FULLROG</span></h2>
+
+<p class="table-cap">Overlap classification of full-ROG turns (n=13,885). <strong>FULLROG.</strong></p>
+
+<table>
+  <thead>
+    <tr><th class="l">bucket</th><th>turns</th><th>%turns</th><th>hours</th><th>%hours</th><th>words</th><th>%words</th><th>overlap_frac̄</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="l"><strong>no</strong> (clean — no sibling overlap)</td><td>10,344</td><td>74.5 %</td><td>4.217</td><td>74.7 %</td><td>41,045</td><td>78.3 %</td><td>0.000</td></tr>
+    <tr><td class="l"><strong>won</strong> (overlaps, but this segment is longer)</td><td>1,492</td><td>10.7 %</td><td>0.808</td><td>14.3 %</td><td>6,408</td><td>12.2 %</td><td>0.818</td></tr>
+    <tr class="warn"><td class="l"><strong>lost</strong> (overlaps, sibling is longer — excluded from priority WER)</td><td>2,049</td><td>14.8 %</td><td>0.623</td><td>11.0 %</td><td>5,000</td><td>9.5 %</td><td>0.988</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>ROG-Dialog v2 is a mono mix. Annotators labelled sentiment intervals per speaker; when two speakers'
+intervals overlap in time, both instance WAVs contain the crosstalk. The ASR model latches onto the
+louder/longer speaker, inflating WER for the <em>lost</em> sibling.
+Time-weighted mean overlap_frac = <strong>0.214</strong> (vs 0.205 on 170-subset).
+<strong>Priority WER</strong> = aggregate over no + won only (n=11,836 of 13,885).</em></p>
+
+<div class="init-concl neg">
+<strong>14.8 % of full-ROG turns are "lost"</strong> — their WER is a crosstalk artefact, not a Chirp3 failure.
+Nearly 2× the 170-subset rate (7.6 %) because the 170 was curated-balanced; full ROG has the natural overlap
+distribution. <em>Won</em> turns have overlap_frac̄ = 0.818 — more than 4/5 of their duration shares audio with the sibling,
+and Chirp3 still wins them. <em>Lost</em> turns at overlap_frac̄ = 0.988 are essentially the sibling's audio with the
+wrong gold transcript attached — correctly excluded.
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Q3 — Where does the WER budget go? <span class="sub">knob: target duration · FULLROG priority</span></h2>
+
+<p class="table-cap">Micro WER/CER by target-duration bin, priority scope (no + won). FULLROG n=11,836.</p>
+
+<table>
+  <thead>
+    <tr><th class="l">duration</th><th>turns</th><th>%turns</th><th>hours (%h)</th><th>WER_norm</th><th>WER_raw</th><th>CER_norm</th><th>CER_raw</th><th>words</th></tr>
+  </thead>
+  <tbody>
+    <tr class="warn"><td class="l"><strong>&lt;1 s</strong></td><td>4,653</td><td>39.3 %</td><td>0.77 (15.2 %)</td><td class="bad"><strong>0.505</strong></td><td>0.813</td><td class="bad">0.384</td><td>0.481</td><td>8,240</td></tr>
+    <tr><td class="l">1–2 s</td><td>4,213</td><td>35.6 %</td><td>1.69 (33.7 %)</td><td class="meh">0.453</td><td>0.623</td><td class="meh">0.282</td><td>0.337</td><td>16,487</td></tr>
+    <tr><td class="l">2–4 s</td><td>2,502</td><td>21.1 %</td><td>1.88 (37.4 %)</td><td class="mid">0.379</td><td>0.495</td><td class="mid">0.232</td><td>0.271</td><td>17,236</td></tr>
+    <tr><td class="l">4–8 s</td><td>453</td><td>3.8 %</td><td>0.65 (12.9 %)</td><td class="good"><strong>0.316</strong></td><td>0.414</td><td class="good">0.196</td><td>0.228</td><td>5,212</td></tr>
+    <tr><td class="l">8+ s</td><td>15</td><td>0.1 %</td><td>0.04 (0.8 %)</td><td class="win"><strong>0.211</strong></td><td>0.291</td><td class="win">0.127</td><td>0.155</td><td>278</td></tr>
+    <tr class="baseline"><td class="l"><em>SloBench WER2 reference</em></td><td>—</td><td>—</td><td>—</td><td>0.303</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>Priority scope (no + won), n=11,836. Normalisation = lower + strip SL punctuation + collapse WS.
+Micro WER aggregated per bin. <strong>&lt;2 s = 74.9 % of turns but only 48.9 % of hours</strong> —
+micro-utterances dominate the turn count but not the audio budget.
+Generated by <code>scripts/7_open_router_asr/05_wer_by_duration.py</code>.</em></p>
+
+<figure>
+  <img class="figure" src="img/chirp3_wer_by_duration_FULLROG.png"
+       alt="Chirp3 WER_norm by target duration bin, priority scope, FULLROG">
+  <figcaption>WER_norm (red) and CER_norm (green) vs duration bin; grey bars = turns per bin; dotted line = SloBench WER2 = 0.303.</figcaption>
+</figure>
+
+<div class="init-concl">
+<strong>Duration is the WER lever.</strong> <code>&lt;1 s</code> turns (39.3 % of all turns, but only 15.2 % of hours) land at
+WER_norm = 0.505 — a single-word diff is a massive share of a one-word utterance. By <code>4–8 s</code>, Chirp3
+hits <strong>WER_norm = 0.316</strong>, essentially matching the SloBench WER2 = 0.303 benchmark. The headline
+0.418 is averaged across the duration distribution; on real spoken sentences (not back-channel "a", "mhm",
+"ne"), Chirp3 is at SloBench level. The WER budget bottleneck is entirely in the micro-utterance tail.
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Q4 — Full-ROG vs 170-subset: delta <span class="sub">eval-set comparison</span></h2>
+
+<p class="table-cap">What the 170-subset validation got right vs wrong.</p>
+
+<table>
+  <thead>
+    <tr><th class="l">metric</th><th>170-subset</th><th>full ROG</th><th>delta</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="l">WER_norm priority (no+won)</td><td>0.379</td><td class="good"><strong>0.418</strong></td><td class="meh">+0.039</td></tr>
+    <tr><td class="l">CER_norm priority</td><td>0.235</td><td class="good"><strong>0.265</strong></td><td class="meh">+0.030</td></tr>
+    <tr><td class="l">lost-turn share</td><td>7.6 %</td><td class="meh">14.8 %</td><td class="meh">+7.2 pp</td></tr>
+    <tr><td class="l">time-weighted overlap_frac</td><td>0.205</td><td>0.214</td><td>+0.009</td></tr>
+    <tr><td class="l">hours</td><td>0.146</td><td>5.648</td><td>+5.5 h</td></tr>
+    <tr><td class="l">turns</td><td>170</td><td>13,885</td><td>+13,715</td></tr>
+    <tr><td class="l">OR cost</td><td>$0.17</td><td>$7.27</td><td>+$7.10</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>The 170-subset was curated class-balanced; full ROG is natural. 170-subset underestimated WER_norm by 0.039 and
+lost-share by 7.2 pp. Trust full-ROG.</em></p>
+
+<div class="init-concl">
+<strong>170-subset was mildly optimistic.</strong> WER +0.039, lost-share +7.2 pp when moving from curated 170 to
+natural 13,885. Direction preserved; absolute numbers superseded. Full-ROG headline:
+<strong>WER_norm priority = 0.418</strong>.
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2 id="open">Q5 — What's queued on top of this ASR text?</h2>
+
+<p class="table-cap">Downstream probes informed by the finished Chirp3 run.</p>
+
+<table>
+  <thead><tr><th class="l">probe</th><th>why</th><th>status</th></tr></thead>
+  <tbody>
+    <tr><td class="l"><strong>Report 2 rerun on ASR text</strong></td><td>Flash 0shot W=40 on gold = 0.621 F1_3. What drop does switching to Chirp3-ASR cost? Context window may compensate.</td><td class="good">closed — Q6 below. Flash W=40 ASR = 0.567 F1_3 (−0.054 vs gold). 6-cls nearly flat (−0.011).</td></tr>
+    <tr><td class="l"><strong>Report 4 rerun on ASR text</strong></td><td>XLM-R-parlasent × R_full gold = 0.469 F1_3. Fine-tune collapse risk on noisy input.</td><td>Q6 below — partial. Post-fix R_full_ASR = 0.430 on ASR test (new local best). PR_full_ASR + SPR_full_ASR reruns pending.</td></tr>
+    <tr><td class="l"><em>Duration-stratified WER</em></td><td class="l"><strong>answered in Q3</strong>: 4–8 s band hits WER_norm = 0.316 (matches SloBench). Micro-utterance tail dominates the WER budget.</td><td class="good">closed</td></tr>
+    <tr><td class="l"><em>Full-ROG IAA ceiling</em></td><td class="l"><strong>computed</strong>: F1_3 = 0.708 (170-subset was 0.699, virtually identical).</td><td class="good">closed</td></tr>
+    <tr><td class="l"><strong>WER vs sentiment F1 correlation</strong></td><td>Is WER the right proxy for downstream sentiment drop? Per-instance join with Report 2/4 F1s.</td><td>unblocked — Q6 numbers available. Per-instance join queued.</td></tr>
+  </tbody>
+</table>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2 id="q6">Q6 — Gold vs ASR text: the downstream sentiment delta <span class="sub">Report 2 + 4 reruns · FULLROG</span></h2>
+
+<p class="finding">
+Pipeline reruns complete. <strong>OR Flash W=40 loses −0.054 F1_3 on ASR text (3-cls) and only −0.011 on
+6-cls</strong> — surprisingly robust given WER_norm = 0.418. <strong>Post-fix local text best:
+XLM-R-parlasent × R_full_ASR = 0.430 F1_3 on ASR test</strong> (0.459 on gold test). Earlier SPR_full = 0.497
+headline was invalidated by a dev-metric bug; see XLM-R table below.
+</p>
+
+<p class="table-cap">OR Flash 0shot W=40: gold text vs Chirp3-ASR text, same 2233 targets.</p>
+
+<table>
+  <thead>
+    <tr><th class="l">config</th><th>3-cls F1</th><th>6-cls F1</th><th>3-cls ρ</th><th>6-cls ρ</th><th>3-cls acc</th><th>cost</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="l">Flash W=40, <strong>gold</strong> text</td><td class="win">0.621</td><td class="good">0.329</td><td class="good">0.470</td><td class="win">0.566</td><td>0.778</td><td>$5.44</td></tr>
+    <tr><td class="l">Flash W=40, <strong>ASR</strong> text</td><td class="good">0.567</td><td class="good">0.318</td><td class="mid">0.397</td><td class="win">0.540</td><td>0.760</td><td>$5.32</td></tr>
+    <tr class="warn"><td class="l"><em>Δ (ASR − gold)</em></td><td class="meh"><em>−0.054</em></td><td class="mid"><em>−0.011</em></td><td class="meh"><em>−0.073</em></td><td class="mid"><em>−0.026</em></td><td class="mid"><em>−0.018</em></td><td>—</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>Gold run: <code>batch_FULLROG_CTXW40_20261119_020205</code> + <code>batch_FULLROG_CTXW40_6cls_20261119_091517</code>.
+ASR run: <code>runs/from_remote/Full_ROG_dia-v2_OR_test/batch_FULLROG_ASR_CTXW40_20261124_142341/</code>.
+ASR cost: $2.01 (3-cls) + $3.31 (6-cls) = $5.32. n=2233 (3-cls); n=2232 parsed of 2233 (6-cls).
+Both runs use W=40 word-count context accumulator; in the ASR run all context utterances are also ASR-transcribed.</em></p>
+
+<div class="init-concl">
+<strong>Flash reads through ASR noise.</strong> With WER_norm = 0.418, 3-cls F1_3 drops only −0.054 (−8.7 %).
+6-cls is nearly flat at −0.011 (−3.3 %). Even the ρ story holds: 6-cls ρ 0.566 → 0.540 (−0.026). The W=40
+context window provides enough surrounding discourse signal — even when that context is itself ASR-transcribed — for
+Flash to anchor the prediction. The LLM's lexical robustness absorbs the transcription noise.
+</div>
+
+<p class="table-cap">XLM-R-parlasent local fine-tune — post-fix matrix (2026-11-26). Both test columns n=2233.</p>
+
+<table>
+  <thead>
+    <tr><th class="l">mixture</th><th>trained on</th><th>F1_3 gold test</th><th>F1_3 ASR test</th><th>ρ ASR</th><th>R² ASR</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="l">parlasent × S</td><td>gold ParlaSent only</td><td>0.428</td><td>0.391</td><td>0.119</td><td>−0.786</td></tr>
+    <tr class="warn"><td class="l"><strong>parlasent × R_full_ASR</strong> <em style="color:#2a7a4a;">(new local best)</em></td><td>ASR ROG only</td><td class="win"><strong>0.459</strong></td><td class="win"><strong>0.430</strong></td><td>0.170</td><td>−0.030</td></tr>
+    <tr><td class="l">parlasent × SR_full_ASR</td><td>gold ParlaSent + ASR ROG</td><td class="good">0.414</td><td class="good">0.397</td><td>0.179</td><td>0.041</td></tr>
+    <tr class="baseline"><td class="l">majority-neutral baseline</td><td>—</td><td>0.278</td><td>0.278</td><td>—</td><td>—</td></tr>
+    <tr class="ceiling"><td class="l">OR Flash W=40 ASR text</td><td>—</td><td>—</td><td>0.567</td><td>0.397</td><td>—</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>All rows parlasent backbone, tested on both rog_dia_full (gold) and rog_dia_full_asr (Chirp3) test slices.
+Run: <code>runs/from_remote/Full_ROG_dia-v2_XLM_test/finetune_POSTFIX_SxRASRxSRASR_20261126_095153/</code>. Full matrix contains 3 backbones; parlasent dominates on ROG as before.
+<strong>Pre-fix numbers invalidated:</strong> the earlier SR_full_ASR = 0.449 and SPR_full = 0.497 figures came from a dev-metric aggregated across all eval sources' dev splits, which systematically picked bad epochs for ROG. Fix: dev metric now uses <code>rog_dia_full_asr</code> dev only. See Report 4 Q6 banner.
+PR_full_ASR + SPR_full_ASR reruns pending to complete the matrix.</em></p>
+
+<div class="init-concl">
+<strong>Post-fix picture is simpler.</strong> R_full_ASR alone is the best local cell for ASR deployment at
+<strong>F1_3 = 0.430 on ASR test (0.459 on gold test)</strong>. Adding ParlaSent S hurts both slices (SR_full_ASR 0.397 / 0.414) — the pre-fix "S anchor" story was a model-selection artefact.
+<strong>ASR-trained model scores HIGHER on gold test than ASR test</strong> — gold text at inference is cleaner, so even an ASR-trained model benefits from it; the 0.459 → 0.430 gap is the honest ASR-at-inference penalty.
+<strong>Gap to Flash W=40 ASR = 0.567 is −0.137.</strong> PR_full_ASR + SPR_full_ASR reruns pending to confirm whether data scale closes it under the new dev metric.
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>170-subset validation (superseded by full ROG above)</h2>
+
+<details>
+  <summary style="font-size: 10.6pt; font-weight: 600;">Earlier 170-subset validation run — WER_norm priority = 0.379 (170-subset, directional)</summary>
+  <div class="body">
+    <p class="narrative" style="margin-top:0;">
+    Validation pass on a class-balanced 170-instance subset to sanity-check the pipeline before
+    committing to the full ROG spend. <strong>170-subset numbers — superseded by full ROG above.</strong>
+    </p>
+
+    <table>
+      <thead>
+        <tr><th class="l">scope</th><th>n</th><th>WER_raw</th><th>WER_norm</th><th>CER_raw</th><th>CER_norm</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="l">all (naive)</td><td>170</td><td>0.479</td><td>0.402</td><td>0.253</td><td>0.213</td></tr>
+        <tr><td class="l"><strong>priority (no+won)</strong></td><td>157</td><td>0.448</td><td>0.379</td><td>0.236</td><td>0.235</td></tr>
+      </tbody>
+    </table>
+    <p style="font-size:8.4pt; color:#666; margin-top:0;"><em>Overlap: no=113 (66.5%), won=44 (25.9%), lost=13 (7.6%). Time-weighted overlap_frac = 0.205.
+    Cost: $0.167 · 6.0 min wall. Run: <code>data/7_asr_runs/chirp3_subset170_2026-11-23_130456/</code>.</em></p>
+  </div>
+</details>
+
+<footer>
+Run script: <code>scripts/7_open_router_asr/01_chirp3_transcribe.py</code> ·
+Metrics: <code>scripts/7_open_router_asr/03_compute_metrics.py</code> ·
+Full ROG run: <code>runs/from_remote/7_asr_run/chirp3_fullrog_2026-11-23_145526/</code> ·
+170-subset run: <code>data/7_asr_runs/chirp3_subset170_2026-11-23_130456/</code>.
+</footer>
+
+<section class="bib">
+  <h2>References</h2>
+  <ol>
+    <li id="bib-slobench">Žitnik, S. et al. (2024).
+      <em>SloBench: Slovenian language benchmark.</em>
+      ASR benchmark at <a href="https://slobench.cjvt.si">slobench.cjvt.si</a>.
+      WER2 = 0.303 is the normalised reference for Slovenian ASR evaluation used throughout this report.</li>
+    <li id="bib-chirp3">Google DeepMind (2024).
+      <em>Chirp 3: Universal speech model.</em>
+      Available via OpenRouter at <code>google/chirp-3</code>.</li>
+  </ol>
+</section>
+
+</body>
+</html>

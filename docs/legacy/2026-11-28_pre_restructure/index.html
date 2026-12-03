@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sentiment Search — ROG-Dialog v2 · index</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<nav class="report-nav">
+  <span class="brand">Sentiment Search</span>
+  <span class="current">index</span> <span class="sep">·</span>
+  <a href="1_rog_dia_v2_data_overview.html">1 · data overview</a> <span class="sep">·</span>
+  <a href="2_open_router_probing_text.html">2 · OR text</a> <span class="sep">·</span>
+  <a href="3_open_router_probing_audio.html">3 · OR audio</a> <span class="sep">·</span>
+  <a href="4_local_text_probing_finetuning.html">4 · local text</a> <span class="sep">·</span>
+  <a href="5_local_audio_probing_finetuning.html">5 · local audio</a> <span class="sep">·</span>
+  <a href="6_sentiment_signal_in_duration.html">6 · duration</a> <span class="sep">·</span>
+  <a href="7_asr_chirp3.html">7 · ASR</a>
+</nav>
+
+<h1>The hunt for the Slovenian sentiment signal
+  <span class="sub">Where does it hide in short spoken dialogue — in the text, or in the audio?
+  Seven reports: datasets, two API probes, two local fine-tune tracks, a duration study, ASR.</span>
+</h1>
+
+<p>Authored by Ivan Porupski — Jožef Stefan Institute. Reports are static HTML, hosted on GitHub Pages.
+Numbers come from the finetune matrices under <code>runs/from_remote/</code> and the
+OpenRouter batches under <code>runs/</code>; pipeline code is in <code>scripts/</code>.
+See the references at the bottom of each report for cited work.</p>
+
+<h2>Where the signal sits right now — floor, ceiling, current best</h2>
+
+<div class="init-concl">
+<p style="margin:0 0 1.5mm 0;"><strong>Target gold is 3-class macro-F1 on ROG-Dialog v2 (Slovenian spoken dialogue, ~72 % neutral prior).</strong></p>
+<table style="margin: 0 0 1mm 0;">
+  <thead><tr><th class="l">anchor</th><th>F1_3</th><th>n</th><th>what it is</th></tr></thead>
+  <tbody>
+    <tr><td class="l">floor — majority-class</td><td>0.278</td><td>2233</td><td>predict "neutral" always; F1 = 0.28 across every duration band (Report 6)</td></tr>
+    <tr><td class="l">ParlaSent 0shot (stock)</td><td>0.457</td><td>434</td><td>the released <code>classla/xlm-r-parlasent</code> head applied to ROG without fine-tune</td></tr>
+    <tr><td class="l">best local text fine-tune (ASR test, post-fix)</td><td class="good">0.464</td><td>2233</td><td><code>xlm-r-parlasent × R_full</code> (gold-train) tested on rog_dia_full_asr — gold-train generalizes better than ASR-train (Report 4 Q6)</td></tr>
+    <tr><td class="l">best LLM on text (gold)</td><td class="win">0.621</td><td>2233</td><td>Flash 0shot W=40 FULLROG, context sweep peak (Report 2)</td></tr>
+    <tr><td class="l">best LLM on text (ASR input)</td><td class="win">0.567</td><td>2233</td><td>Flash 0shot W=40, Chirp3-ASR transcripts — production-realistic input (Reports 2, 7)</td></tr>
+    <tr><td class="l">best local audio fine-tune</td><td class="good">0.395</td><td>2233</td><td><code>xls-r-300m × R_full · sqrt · e20 · seed=91</code> (Report 5, Phase 4.4)</td></tr>
+    <tr><td class="l">ceiling — IAA (annotator ↔ curator)</td><td>0.708</td><td>2232</td><td>human noise floor, <strong>FULLROG</strong>; 170-subset was 0.699 (virtually identical); Flash long-target slice breaks this at 0.728</td></tr>
+  </tbody>
+</table>
+<p style="margin:0;"><strong>Gap to close (post-fix, 2026-11-26):</strong> local text at 0.430 (R_full_ASR on ASR test) trails Flash W=40 ASR (0.567) by −0.137. Flash ASR is 0.14 below the IAA ceiling. Open: PR_full_ASR + SPR_full_ASR reruns (pre-fix numbers invalidated by dev-metric bug), audio ASR matrix finishing, gold-train side rerun pending.</p>
+</div>
+
+<div class="report-list">
+
+  <a class="r-card" href="1_rog_dia_v2_data_overview.html">
+    <div><span class="r-num">1.</span><span class="r-title">ROG-Dialog v2 — data overview</span>
+      <span class="r-tag active">current</span></div>
+    <div class="r-gloss">Three Slovenian corpora: ROG-Dialog v2 (13.7 k short dialogue utterances), ParlaSpeech-SI (918 k parliamentary speech transcripts),
+      ParlaSent-SL (2.6 k parliamentary text). Modality, splits, label priors, duration + WPS distributions. Read first.</div>
+  </a>
+
+  <a class="r-card" href="2_open_router_probing_text.html">
+    <div><span class="r-num">2.</span><span class="r-title">OpenRouter — text probing</span>
+      <span class="r-tag active">current</span></div>
+    <div class="r-gloss">Flash / Haiku / GPT-{4o,5,5.6-luna} on ROG transcripts.
+      <strong>Flash 0shot W=40 FULLROG = 0.621 F1_3</strong>; 6-cls peaks at W=10 then plateaus;
+      3-cls-native beats 6-cls-collapsed by +0.13 at W=40. Context envelope maps F1 over words × W.</div>
+  </a>
+
+  <a class="r-card" href="3_open_router_probing_audio.html">
+    <div><span class="r-num">3.</span><span class="r-title">OpenRouter — audio probing</span>
+      <span class="r-tag shelved">shelved</span></div>
+    <div class="r-gloss">Gemini Flash and Carbon on raw ROG audio, 170-subset. 0shot matches text; few-shot destroys the audio prompt.
+      Kept for reference; the audio deliverable goes through local fine-tune (Report 5).</div>
+  </a>
+
+  <a class="r-card" href="4_local_text_probing_finetuning.html">
+    <div><span class="r-num">4.</span><span class="r-title">Local — text fine-tuning</span>
+      <span class="r-tag active">current</span></div>
+    <div class="r-gloss">3 XLM-R backbones × training mixtures from S/P/R.
+      <strong>Post-fix best: xlm-r-parlasent × R_full_ASR iso = 0.430 F1_3 on ASR test</strong> (Q6, 2026-11-26).
+      Pre-fix numbers (SPR_full 0.497, R_full 0.469, etc.) invalidated by dev-metric bug. PR_full_ASR + SPR_full_ASR reruns pending.</div>
+  </a>
+
+  <a class="r-card" href="5_local_audio_probing_finetuning.html">
+    <div><span class="r-num">5.</span><span class="r-title">Local — audio fine-tuning</span>
+      <span class="r-tag active">current</span></div>
+    <div class="r-gloss">Three wav2vec-family backbones × mixtures (R_full, PR_200h/500h) × freeze × cls/regr.
+      <strong>Best audio: F1_3 = 0.395</strong> (xls-r-300m × R_full · sqrt · e20 · seed=91). Phase 4.5 running the F2 partial-layer freeze matrix + 6-cls recipe tuning.</div>
+  </a>
+
+  <a class="r-card" href="6_sentiment_signal_in_duration.html">
+    <div><span class="r-num">6.</span><span class="r-title">Sentiment signal across duration</span>
+      <span class="r-tag active">current</span></div>
+    <div class="r-gloss">Full-ROG rebin: Flash 0.42 → 0.77 F1_3 from sub-1 s to 4–8 s; context lifts the sub-1 s floor by +0.09.
+      <strong>Proportional-duration hypothesis ruled out</strong> — at matched 4–8 s the ROG-vs-parliament gap is domain, not length.</div>
+  </a>
+
+  <a class="r-card" href="7_asr_chirp3.html">
+    <div><span class="r-num">7.</span><span class="r-title">OpenRouter ASR — Chirp3 on ROG-Dialog</span>
+      <span class="r-tag active">current</span></div>
+    <div class="r-gloss">Google Chirp 3 via OpenRouter API on full ROG-Dialog v2 (n=13,885, 5.65 h, $7.27).
+      <strong>Full-ROG WER_norm (priority no+won) = 0.418</strong> vs SloBench WER2 = 0.303.
+      Overlap-pathology corrected; 14.8 % of turns "lost" to crosstalk. Transcripts feed Reports 2 + 4 reruns.</div>
+  </a>
+
+</div>
+
+<h2>Knobs we turned — did it help find the sentiment signal?</h2>
+
+<p>Each row is a single dial we changed with everything else held fixed, scored by the resulting change
+in macro-F1 on the 3-class task (ΔF1_3) and the % change on top of the "from" condition.
+<span style="color:#2a7a4a">Green</span> = the knob helped;
+<span style="color:#a00">red</span> = it hurt;
+<span style="color:#aa7a00">yellow</span> = flat / within noise.
+Rows use <strong>matched comparison</strong>: same model where applicable, same eval subset,
+same prompt otherwise unchanged. A <sup>†</sup> marks an eval-set swap (fine-tune cells evaluate
+on ROG-test, not on the 170-instance subset).</p>
+
+<h3>TEXT — knobs</h3>
+<table>
+  <thead>
+    <tr><th class="l">knob</th><th class="l">matched comparison</th><th>from</th><th>to</th><th>ΔF1_3</th><th>% of "from"</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="l"><strong>context window (±1 utt)</strong></td><td class="l">single-utt → 3-turn ctx (W=0, ~4 words/side), Flash 0-shot</td><td>0.592</td><td>0.639</td><td class="good">+0.048</td><td class="good">+8.1 %</td></tr>
+    <tr><td class="l"><strong>context window (W=20)</strong></td><td class="l">single-utt → ctx W=20 words/side, Flash 0-shot <sup>★</sup></td><td>0.592</td><td class="win">0.685</td><td class="win">+0.093</td><td class="win">+15.7 %</td></tr>
+    <tr><td class="l"><strong>context window (W=20)</strong></td><td class="l">single-utt → ctx W=20 words/side, Haiku 0-shot</td><td>0.467</td><td>0.569</td><td class="win">+0.102</td><td class="win">+21.8 %</td></tr>
+    <tr><td class="l"><strong>context W-sweep</strong></td><td class="l">W=0 → W=20, Flash 0-shot 3-cls (where in the sweep is the peak?)</td><td>0.639</td><td>0.685</td><td class="good">+0.045</td><td class="good">+7.1 %</td></tr>
+    <tr><td class="l"><strong>context W-sweep</strong></td><td class="l">W=20 → W=30, Flash 0-shot 3-cls (plateau check)</td><td>0.685</td><td>0.661</td><td class="meh">−0.024</td><td class="meh">−3.5 %</td></tr>
+    <tr><td class="l"><strong>context W-sweep (6-cls)</strong></td><td class="l">iso → W=30, Flash 0shot 6-cls, full ROG n=2233 (6-cls peaks at W=10, plateaus)</td><td>0.281</td><td>0.331</td><td class="good">+0.050</td><td class="good">+17.8 %</td></tr>
+    <tr><td class="l"><strong>prompt scheme</strong></td><td class="l">6-cls collapsed → 3-cls native, Flash 0shot W=40 FULLROG (prompt sensitivity)</td><td>0.493</td><td>0.621</td><td class="win">+0.128</td><td class="win">+26.0 %</td></tr>
+    <tr><td class="l"><strong>few-shot (18 ex.)</strong></td><td class="l">0-shot → 18-ex fshot, Haiku 3-cls</td><td>0.467</td><td>0.534</td><td class="good">+0.067</td><td class="good">+14.3 %</td></tr>
+    <tr><td class="l"><strong>few-shot (18 ex.)</strong></td><td class="l">0-shot → 18-ex fshot, Flash 3-cls</td><td>0.592</td><td>0.607</td><td class="mid">+0.015</td><td class="mid">+2.5 %</td></tr>
+    <tr><td class="l"><strong>few-shot (18 ex.)</strong></td><td class="l">0-shot → 18-ex fshot, GPT-5 3-cls</td><td>0.552</td><td>0.579</td><td class="mid">+0.027</td><td class="mid">+4.9 %</td></tr>
+    <tr><td class="l"><strong>few-shot (18 ex.)</strong></td><td class="l">0-shot → 18-ex fshot, Luna 3-cls</td><td>0.552</td><td>0.526</td><td class="meh">−0.025</td><td class="meh">−4.7 %</td></tr>
+    <tr><td class="l"><strong>cheap → frontier LLM (same vendor)</strong></td><td class="l">Luna → GPT-5, fshot 3-cls (OpenAI, cheap-tier → frontier)</td><td>0.526</td><td>0.579</td><td class="good">+0.053</td><td class="good">+10.1 %</td></tr>
+    <tr><td class="l"><strong>cheap → frontier LLM (cross-vendor)</strong></td><td class="l">Flash → GPT-5, fshot 3-cls (Google → OpenAI)</td><td>0.607</td><td>0.579</td><td class="meh">−0.028</td><td class="meh">−4.6 %</td></tr>
+    <tr><td class="l"><strong>cheap → frontier LLM (cross-vendor)</strong></td><td class="l">Haiku → GPT-5, fshot 3-cls (Anthropic → OpenAI)</td><td>0.534</td><td>0.579</td><td class="mid">+0.045</td><td class="mid">+8.4 %</td></tr>
+    <tr><td class="l"><strong>fine-tune on dialogue</strong><sup>†</sup></td><td class="l">ParlaSent 0shot → XLM-R-parlasent × R, ROG-test</td><td>0.457</td><td>0.572</td><td class="win">+0.115</td><td class="win">+25.2 %</td></tr>
+    <tr><td class="l"><strong>training mixture</strong><sup>†</sup></td><td class="l">R only → SPR, xlm-r-parlasent, ROG-test</td><td>0.572</td><td>0.549</td><td class="meh">−0.023</td><td class="meh">−4.0 %</td></tr>
+    <tr><td class="l"><strong>backbone</strong><sup>†</sup></td><td class="l">XLM-R-large → XLM-R-parlasent on R, ROG-test</td><td>0.271</td><td>0.572</td><td class="win">+0.301</td><td class="win">+111 %</td></tr>
+    <tr><td class="l"><strong>training mix R_full → SPR_full</strong><sup>†</sup></td><td class="l">R_full → SPR_full (747 k), parlasent iso, FULLROG (Report 4 Q6)</td><td>0.469</td><td class="good">0.497</td><td class="good">+0.028</td><td class="good">+6.0 %</td></tr>
+    <tr><td class="l"><strong>gold text → ASR text</strong></td><td class="l">Flash W=40 gold → Flash W=40 Chirp3-ASR, 3-cls FULLROG (Report 2 Q7, Report 7 Q6)</td><td>0.621</td><td class="good">0.567</td><td class="meh">−0.054</td><td class="meh">−8.7 %</td></tr>
+    <tr><td class="l" style="color:#555;"><em>IAA ceiling (human reference)</em></td><td class="l" style="color:#555;"><em>annotator ↔ curator agreement, FULLROG</em></td><td>—</td><td>0.708</td><td style="color:#555;"><em>ceiling</em></td><td style="color:#555;"><em>—</em></td></tr>
+  </tbody>
+</table>
+
+<h3>AUDIO — knobs</h3>
+<table>
+  <thead>
+    <tr><th class="l">knob</th><th class="l">matched comparison</th><th>from</th><th>to</th><th>ΔF1_3</th><th>% of "from"</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="l"><strong>few-shot (18 ex.)</strong></td><td class="l">0-shot → 18-ex fshot, Flash audio 3-cls</td><td>0.581</td><td>0.413</td><td class="bad">−0.168</td><td class="bad">−28.9 %</td></tr>
+    <tr><td class="l"><strong>few-shot (18 ex.)</strong></td><td class="l">0-shot → 18-ex fshot, Carbon audio 3-cls</td><td>0.523</td><td>0.491</td><td class="meh">−0.032</td><td class="meh">−6.1 %</td></tr>
+    <tr><td class="l"><strong>cheap → frontier LLM</strong></td><td class="l">Flash → Carbon, 0-shot 3-cls (audio)</td><td>0.581</td><td>0.523</td><td class="meh">−0.058</td><td class="meh">−10.0 %</td></tr>
+    <tr><td class="l"><strong>cheap → frontier LLM</strong></td><td class="l">Flash → Carbon, 0-shot 6-cls (audio)</td><td>0.236</td><td>0.290</td><td class="good">+0.054</td><td class="good">+22.9 %</td></tr>
+    <tr><td class="l"><strong>modality</strong></td><td class="l">text → audio, Flash 0-shot 3-cls</td><td>0.592</td><td>0.581</td><td class="mid">−0.011</td><td class="mid">−1.9 %</td></tr>
+    <tr><td class="l"><strong>context window</strong></td><td class="l" style="color:#888;">pending (audio context probe not run)</td><td>—</td><td>—</td><td style="color:#888;">—</td><td style="color:#888;">—</td></tr>
+    <tr><td class="l"><strong>fine-tune on dialogue</strong><sup>†</sup></td><td class="l">majority → xls-r-300m × R_full · sqrt · e20 (Report 5, ROG-test n=2233)</td><td>0.278</td><td class="mid">0.395</td><td class="mid">+0.117</td><td class="mid">+42.1 %</td></tr>
+    <tr><td class="l" style="color:#555;"><em>IAA ceiling (human reference)</em></td><td class="l" style="color:#555;"><em>same text ceiling applies to audio, same gold</em></td><td>—</td><td>0.699</td><td style="color:#555;"><em>ceiling</em></td><td style="color:#555;"><em>—</em></td></tr>
+  </tbody>
+</table>
+
+<p style="font-size:8.4pt; color:#666;"><em>Why "% of from" and not "% of random floor"? Each row is a
+<strong>paired knob flip</strong> — the question is "did changing this one dial move the signal from where
+it already was?", not "how far is this cell from random guessing?" Using the "from" condition as the
+local baseline keeps each row's story self-contained.
+<sup>†</sup> fine-tune / backbone / mixture rows evaluate on ROG-test (n=434, 2 s-filtered) because
+the fine-tune matrix was not re-run on the 170-subset; everything else is on the 170-subset. Both
+subsets share the same gold-labelling pipeline, so direction of the delta transfers; absolute F1
+cannot be compared across eval sets.
+Audio rows: Flash + Carbon on the 170-subset, shelved after few-shot destroyed the audio prompt.
+"Luna 0-shot" = <code>openai/gpt-5.6-luna</code>; "Carbon" = Gemini Carbon 4 (audio-native frontier tier).
+<sup>★</sup> = the pragmatic peak of the current OR context sweep (W ∈ {0, 10, 20, 30, 50}); see Report 2.</em></p>
+
+<h2>What we think works — recipes so far</h2>
+
+<div class="init-concl" style="background:#eef3ff; border-left-color:#3a60c0;">
+  <p style="margin:0 0 1.5mm 0;"><strong>Text recipe (production-plausible).</strong></p>
+  <ol style="margin:0 0 0 4mm;">
+    <li><strong>LLM route (best F1, low ops).</strong> Flash 0shot 3-cls, context window W ∈ [20, 40] words per side, same prompt as Report 2's verbatim block.
+      F1_3 ≈ 0.62 on rog-full. Cheap ($~2 per 2233-instance eval). <strong>Do not</strong> run 6-cls and collapse — scheme sensitivity loses 0.13 F1 (Report 2).</li>
+    <li><strong>Local route (ops-friendly, if LLM API is off the table).</strong>
+      <code>xlm-r-parlasent × SPR_full</code> iso, no context augmentation (context hurts at R_full scale — Report 4 Q3).
+      F1_3 ≈ 0.50 on rog-full. Context sweep at SPR_full scale (747 k) pending — may change context verdict.</li>
+    <li><strong>Duration note.</strong> Do not filter sub-2 s clips from training. They are 81 % of test and matter.
+      Context compensates for sub-1 s floor (+0.09 F1 from iso to W=40 on Flash sub-1 s band — Report 6).</li>
+  </ol>
+</div>
+
+<div class="init-concl" style="background:#f0e6fa; border-left-color:#7a4bc2;">
+  <p style="margin:0 0 1.5mm 0;"><strong>Audio recipe (open — work in progress).</strong></p>
+  <ol style="margin:0 0 0 4mm;">
+    <li><strong>Iso benchmarks</strong> on three audio backbones (wav2vec-family / WavLM / Whisper-encoder + head per Report 5 plan).</li>
+    <li><strong>Train sweeps:</strong> rog_2s, rog_full, parlaspeech-matched-to-rog (resampled to mimic ROG duration + WPS). Eval on rog-full and parlaspeech-matched-to-rog.</li>
+    <li><strong>Then context sweep</strong> W ∈ {10, 20, 30, 40} — the audio analogue of Report 2's Flash context sweep.</li>
+    <li><strong>Target:</strong> beat the 0.469 local text ceiling on rog-full. A genuine modality lift + a working context story would be the deliverables.</li>
+  </ol>
+  <p style="margin:1.5mm 0 0 0;">See <code>misc/2026-11-19_prompt_prep4.md</code> for the full audio-track handover.</p>
+</div>
+
+<h2>Legacy</h2>
+<p>The original monolith report lives at
+<a href="legacy/report_sentiment_signal_hunt.html">legacy/report_sentiment_signal_hunt.html</a>.
+It is superseded by reports 1 – 7 above; kept for diff / review only.</p>
+
+<section class="bib">
+  <h2>References</h2>
+  <ol>
+    <li id="bib-parlasent">Mochtak, M., Rupnik, P., Ljubešić, N. (2024).
+      <em>The ParlaSent Multilingual Training Dataset for Sentiment Identification in Parliamentary Proceedings.</em>
+      LREC-COLING 2024. <a href="https://arxiv.org/abs/2309.09783">arXiv:2309.09783</a>.
+      Source of the <code>S</code> training set and the <code>classla/xlm-r-parlasent</code> head.</li>
+    <li id="bib-parlaspeech">Ljubešić, N., Rupnik, P. et al. (2024).
+      <em>ParlaSpeech: Automatic generation of parliamentary speech corpora.</em>
+      <a href="http://hdl.handle.net/11356/1834"><code>ParlaSpeech-SI</code></a>.
+      Source of the <code>P</code> training mixture and the long-prepared-speech reference domain in Report 6.</li>
+    <li id="bib-xlmr">Conneau, A. et al. (2020).
+      <em>Unsupervised Cross-lingual Representation Learning at Scale.</em>
+      ACL 2020. <a href="https://arxiv.org/abs/1911.02116">arXiv:1911.02116</a>.</li>
+    <li id="bib-wav2vec">Baevski, A., Zhou, Y., Mohamed, A., Auli, M. (2020).
+      <em>wav2vec 2.0: A Framework for Self-Supervised Learning of Speech Representations.</em>
+      NeurIPS 2020. <a href="https://arxiv.org/abs/2006.11477">arXiv:2006.11477</a>. Candidate audio backbone for Report 5.</li>
+  </ol>
+</section>
+
+<footer>
+Code: <code>github.com/porupski/Sentiment_Search</code>
+(private) · contact: ivan.porupski@ijs.si
+</footer>
+
+</body>
+</html>

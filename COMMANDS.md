@@ -18,7 +18,7 @@ Mixture alphabet (recurring glossary — same as `scripts/4_finetune_text/utils_
 |---|---|---|
 | `S` | `parlasent_sl` | parliament text, published labels |
 | `P` | `parlaspeech_si` | parliament speech transcripts, XLM-R-ParlaSent self-labels |
-| `R` | `rog_dia` (2 s-filtered) | ROG dialogue, duration ≥ 2 s |
+| `R` | `rog_dia_2s` (2 s-filtered) | ROG dialogue, duration ≥ 2 s |
 | `SP` | `S + P` | parliament text + speech |
 | `SR` | `S + R` | parliament text + ROG 2 s |
 | `PR` | `P + R` | parliament speech + ROG 2 s |

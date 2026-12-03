@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>4 · Local — text fine-tuning</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<nav class="report-nav">
+  <span class="brand">Sentiment Search</span>
+  <a href="index.html">index</a> <span class="sep">·</span>
+  <a href="1_rog_dia_v2_data_overview.html">1 · data overview</a> <span class="sep">·</span>
+  <a href="2_open_router_probing_text.html">2 · OR text</a> <span class="sep">·</span>
+  <a href="3_open_router_probing_audio.html">3 · OR audio</a> <span class="sep">·</span>
+  <span class="current">4 · local text</span> <span class="sep">·</span>
+  <a href="5_local_audio_probing_finetuning.html">5 · local audio</a> <span class="sep">·</span>
+  <a href="6_sentiment_signal_in_duration.html">6 · duration</a> <span class="sep">·</span>
+  <a href="7_asr_chirp3.html">7 · ASR</a>
+</nav>
+
+<h1>Local — text fine-tuning
+  <span class="sub">3 XLM-R backbones × training-data mixtures from ParlaSent (S), ParlaSpeech (P),
+  ROG-Dialog (R / R_full). Evaluated on full ROG test (n=2233), ParlaSent-SL test (n=366),
+  ParlaSpeech-SI test (n=91,803).</span>
+</h1>
+
+<div class="init-concl neg" style="border-left-color:#c0392b; background:#fdecea;">
+<strong>⚠ 2026-11-26 — dev-metric fix invalidates most numbers below.</strong>
+Until 2026-11-26 the best-epoch selection used Spearman ρ aggregated across <em>all</em> eval sources' dev splits
+(parliamentary + ROG), polluting model selection and systematically picking epochs that under-performed on
+ROG dialogue. Fix: dev metric now uses <code>rog_dia_full_asr</code> dev only. Affects both multi-source AND
+single-source training. <strong>All tables from before the post-fix matrix (2026-11-26) are suspect.</strong>
+Clean numbers live in Q6 (post-fix section at bottom); old sections are kept for diff but struck-through conclusions.
+</div>
+
+<details style="margin: 0.5em 0 1em 0;">
+<summary style="cursor: pointer; font-weight: 600;">Mixture alphabet &amp; backbone slugs — hit this if you forget what S/P/R mean</summary>
+<table style="margin-top: 0.5em;">
+  <thead><tr><th class="l">key</th><th class="l">sources</th><th class="l">meaning</th></tr></thead>
+  <tbody>
+    <tr><td class="l"><code>S</code></td><td class="l"><code>parlasent_sl</code></td><td class="l">parliament text, published 6-cls labels</td></tr>
+    <tr><td class="l"><code>P</code></td><td class="l"><code>parlaspeech_si</code></td><td class="l">parliament speech transcripts, XLM-R-ParlaSent self-labels (⚠ self-labelled on parlasent backbone)</td></tr>
+    <tr><td class="l"><code>R</code></td><td class="l"><code>rog_dia</code> (≥2 s)</td><td class="l">ROG dialogue, 2 s-filtered train split</td></tr>
+    <tr><td class="l"><code>SP</code>, <code>SR</code>, <code>PR</code>, <code>SPR</code></td><td class="l">unions of the above</td><td class="l">pairwise + triple on 2 s-filtered ROG</td></tr>
+    <tr><td class="l"><code>R_full</code></td><td class="l"><code>rog_dia_full</code></td><td class="l">ROG dialogue train, <strong>no</strong> 2 s filter (~10 k rows)</td></tr>
+    <tr><td class="l"><code>SR_full</code>, <code>PR_full</code>, <code>SPR_full</code></td><td class="l">unions with full-ROG</td><td class="l">same mixing, full-ROG train swapped in for R</td></tr>
+  </tbody>
+</table>
+<p style="font-size: 8.4pt; color: #666; margin-top: 0.5em;">
+Backbones: <code>xlm-roberta-large</code> (= <code>FacebookAI/xlm-roberta-large</code>, baseline, no sentiment pretrain) ·
+<code>xlm-r-parla</code> (= <code>classla/xlm-r-parla</code>, parliamentary MLM continue-pretrain, no sentiment head) ·
+<code>xlm-r-parlasent</code> (= <code>classla/xlm-r-parlasent</code>, parla + ParlaSent sentiment regression head).
+See references [<a href="#bib-parlasent">1</a>, <a href="#bib-xlmr">3</a>].
+</p>
+</details>
+
+<details style="margin: 0.5em 0 1em 0;">
+  <summary style="cursor: pointer; font-weight: 600;">
+    Earlier pass — 2 s-filtered 21-cell matrix (superseded by full-ROG below; kept as a sensitivity check that the 2 s filter cost ~0 F1)
+  </summary>
+  <div class="body" style="margin-top: 1.5mm;">
+    <p class="narrative" style="margin-top: 0;">
+    First matrix, trained on the <strong>≥2 s filtered</strong> ROG split (n=434 test). Headline: parliament→dialogue transfer is broken on this slice;
+    <strong>SPR is the only mixture that holds positive R²</strong> on dialogue. Full-ROG rerun below drops the 2 s filter and tells essentially the same
+    story at a −0.008 F1_3 delta from the 2 s twin.
+    </p>
+
+    <table>
+      <thead>
+        <tr><th class="l">backbone</th><th>mixture</th><th>3-cls F1</th><th>6-cls F1</th><th>R²</th><th>note</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="l model">XLM-R-large</td><td>R-only</td><td class="bad">0.271</td><td class="bad">0.125</td><td class="bad">−0.030</td><td><span class="flag">collapse → neutral</span></td></tr>
+        <tr><td class="l model">XLM-R-parla</td><td>R-only</td><td class="bad">0.271</td><td class="bad">0.125</td><td class="bad">−0.028</td><td><span class="flag">collapse → neutral</span></td></tr>
+        <tr><td class="l model">XLM-R-parlasent</td><td>R-only</td><td class="win">0.572</td><td class="good">0.286</td><td class="mid">+0.200</td><td>head rescues</td></tr>
+        <tr class="family-gap"><td colspan="6"></td></tr>
+        <tr><td class="l model">XLM-R-large</td><td>SPR</td><td class="good">0.566</td><td class="meh">0.274</td><td class="good">+0.202</td><td>clean</td></tr>
+        <tr><td class="l model">XLM-R-parla</td><td>SPR</td><td class="good">0.554</td><td class="win">0.298</td><td class="mid">+0.172</td><td>6-cls peak (clean)</td></tr>
+        <tr class="warn"><td class="l model">XLM-R-parlasent</td><td>SPR</td><td class="good">0.549</td><td class="meh">0.268</td><td class="win">+0.216</td><td>⚠ self-labelled on P</td></tr>
+        <tr class="family-gap"><td colspan="6"></td></tr>
+        <tr class="baseline"><td class="l">random (uniform)</td><td>baseline</td><td>0.260</td><td>0.118</td><td>−2.371</td><td>natural prior</td></tr>
+        <tr class="baseline"><td class="l">majority-class (neutralPositive)</td><td>baseline</td><td>0.271</td><td>0.125</td><td>−0.024</td><td>72% neutral on ROG</td></tr>
+        <tr class="baseline"><td class="l">ParlaSent 0shot (stock, no fine-tune)</td><td>baseline</td><td>0.457</td><td>0.209</td><td>−0.728</td><td>stock parliament head</td></tr>
+        <tr class="ceiling"><td class="l">IAA ceiling (annotator ↔ curator)</td><td>ceiling</td><td>0.699</td><td>0.625</td><td>+0.511</td><td>human noise floor</td></tr>
+      </tbody>
+    </table>
+    <p style="font-size:8.4pt; color:#666; margin-top:0;"><em>Baselines + ceiling on ROG test n=434 (2 s filter). <strong>Majority-class</strong> matches R-only F1 — the plain-backbone collapse is literally the majority baseline.
+    <strong>ParlaSent 0shot</strong> beats majority by +0.19 F1_3 but has R² = −0.73 because its scale is calibrated for parliament, not ROG's neutral-heavy distribution.
+    <strong>SPR</strong> beats ParlaSent 0shot by +0.09 F1_3 and gets R² positive. <strong>IAA ceiling</strong>: annotator vs curator agreement — ~77 % row agreement; F1_3 ≈ 0.70 is the realistic upper bound.
+    Matrix: <code>misc/run_results/finetune_20261113_162724/</code> · baselines: <code>runs/baselines/baselines_rog_test_2s.md</code>.</em></p>
+
+    <div class="init-concl" style="margin-top: 2mm;">
+    <strong>2 s-filtered conclusion:</strong> SPR is the mixture, parlasent is the best-held backbone. ~0.15 F1_3 of real headroom vs the IAA ceiling. Removing the 2 s filter (below) doesn't change the ordering.
+    </div>
+  </div>
+</details>
+
+<!-- ============================================================= -->
+<h2>Baselines &amp; reference planes</h2>
+<span class="entry-date">full ROG test, n=2233</span>
+
+<p class="table-cap">Everything below is judged against this table.</p>
+
+<table>
+  <thead><tr><th class="l">reference</th><th>F1_3</th><th>note</th></tr></thead>
+  <tbody>
+    <tr class="baseline"><td class="l">majority-neutral baseline</td><td>0.278</td><td>72 % neutral prior on FULLROG test</td></tr>
+    <tr class="baseline"><td class="l">ParlaSent 0shot (stock, no fine-tune)</td><td>0.457</td><td>parliament head on ROG dialogue, no adaptation</td></tr>
+    <tr class="ceiling"><td class="l">text-OR LLM ceiling (Flash W=40 FULLROG)</td><td>0.621</td><td>Report 2 — on the same FULLROG test</td></tr>
+    <tr class="ceiling"><td class="l">IAA ceiling — annotator ↔ curator (FULLROG)</td><td>0.708</td><td>full-ROG test n=2232 (170-subset was 0.699, virtually identical)</td></tr>
+    <tr class="family-gap"><td colspan="3"></td></tr>
+    <tr><td class="l model"><strong>best local text fine-tune (post-fix, ASR deployment, this report Q6)</strong></td><td class="win"><strong>0.464</strong></td><td>XLM-R-parlasent × R_full (gold-train) tested on rog_dia_full_asr — −0.103 behind Flash W=40 ASR. Gold train actually generalizes better to ASR input than ASR train does (0.464 vs 0.430).</td></tr>
+  </tbody>
+</table>
+
+<div class="init-concl">
+<strong>Current standing (post-fix, 2026-11-26).</strong> XLM-R-parlasent × R_full_ASR iso = <code>F1_3 = 0.430</code> on
+<code>rog_dia_full_asr</code> test (Q6). That's the production headline — trained and tested on Chirp3 transcripts, as deployment demands.
+Still <code>−0.137</code> below OR Flash W=40 ASR (0.567). PR_full_ASR + SPR_full_ASR reruns pending to complete the matrix.
+Q1 – Q5 below predate the dev fix — treat as directional only.
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Q1 — Which backbone survives R_full solo? <span class="sub">knob: <code>backbone</code> · R_full iso · FULLROG</span></h2>
+
+<p class="table-cap">Three backbones, ROG-only training, no S, no context. What does the pretraining buy us?</p>
+
+<table>
+  <thead><tr><th class="l">backbone</th><th>F1_3</th><th>vs majority (0.278)</th><th>outcome</th></tr></thead>
+  <tbody>
+    <tr><td class="l model"><strong>XLM-R-parlasent</strong></td><td class="win"><strong>0.469</strong></td><td class="good">+0.191</td><td>pre-calibrated sentiment head survives</td></tr>
+    <tr class="warn"><td class="l model">XLM-R-parla</td><td class="bad">0.276</td><td class="bad">−0.002</td><td>collapsed → neutral (= majority)</td></tr>
+    <tr class="warn"><td class="l model">XLM-R-large</td><td class="bad">0.276</td><td class="bad">−0.002</td><td>collapsed → neutral (= majority)</td></tr>
+  </tbody>
+</table>
+
+<div class="init-concl">
+<strong>Parlasent is the only solo-ROG survivor.</strong> Both XLM-R-large and XLM-R-parla collapse to always-neutral
+(recall_neu = 1.0, recall_pos = recall_neg = 0) — ROG's 72 % neutral prior drowns the signal when the backbone has
+no pre-existing sentiment calibration. <strong>Backbone choice is the biggest lever on this knob matrix.</strong>
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Q2 — Does adding parliamentary data (S) help? <span class="sub">knob: <code>train_mixture</code> · iso · FULLROG</span></h2>
+
+<p class="table-cap">Nine cells: S / R_full / SR_full × 3 backbones, all iso.</p>
+
+<table>
+  <thead>
+    <tr><th class="l">backbone</th><th>mixture</th><th>ROG-full F1_3</th><th>ParlaSent-SL F1_3</th><th>note</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="l model">XLM-R-parlasent</td><td>R_full</td><td class="win"><strong>0.469</strong></td><td class="good">0.513</td><td>best ROG; parlasent head holds up</td></tr>
+    <tr><td class="l model">XLM-R-parlasent</td><td>SR_full</td><td class="good">0.417</td><td class="win">0.672</td><td>−0.052 ROG, +0.159 ParlaSent — best dual-task cell</td></tr>
+    <tr><td class="l model">XLM-R-parlasent</td><td>S</td><td class="mid">0.409</td><td class="good">0.626</td><td>parliament-only (home)</td></tr>
+    <tr class="family-gap"><td colspan="5"></td></tr>
+    <tr><td class="l model">XLM-R-parla</td><td>SR_full</td><td class="mid">0.373</td><td class="good">0.588</td><td>S rescues collapse (+0.097 vs R_full)</td></tr>
+    <tr><td class="l model">XLM-R-parla</td><td>S</td><td class="mid">0.334</td><td class="good">0.626</td><td>parliament-only</td></tr>
+    <tr class="warn"><td class="l model">XLM-R-parla</td><td>R_full</td><td class="bad">0.276</td><td class="bad">0.235</td><td>collapsed → neutral</td></tr>
+    <tr class="family-gap"><td colspan="5"></td></tr>
+    <tr><td class="l model">XLM-R-large</td><td>S</td><td class="mid">0.402</td><td class="good">0.605</td><td>parliament-only</td></tr>
+    <tr><td class="l model">XLM-R-large</td><td>SR_full</td><td class="mid">0.332</td><td class="good">0.530</td><td>S rescues collapse (+0.056 vs R_full)</td></tr>
+    <tr class="warn"><td class="l model">XLM-R-large</td><td>R_full</td><td class="bad">0.276</td><td class="bad">0.235</td><td>collapsed → neutral</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>FULLROG test n=2233; ParlaSent-SL test n=366.
+Run: <code>runs/finetune_20261118_132942/</code>.</em></p>
+
+<div class="init-concl neg">
+<strong>Adding S hurts parlasent ROG by −0.052 but rescues the other backbones from collapse.</strong>
+On parlasent (already calibrated), S is pure dilution of the ROG signal. On parla/large (uncalibrated),
+S is the only thing keeping them above the majority floor — SR_full lifts them to F1_3 = 0.33–0.37,
+still well below parlasent × R_full. <strong>Best dual-task cell</strong> (ROG + ParlaSent) is
+<code>parlasent × SR_full</code> (ParlaSent-SL = 0.672, best retention), but costs 0.052 F1_3 on ROG.
+If only ROG matters, stay with <code>parlasent × R_full</code>.
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Q3 — Does a context window help local fine-tunes? <span class="sub">knob: <code>W</code> · R_full · FULLROG · Flash-ctx analogue</span></h2>
+
+<p class="table-cap">3 backbones × W ∈ {iso, 10, 20, 30} × R_full training. The local analogue of the OR Flash context sweep (Report 2).</p>
+
+<table>
+  <thead>
+    <tr><th class="l">backbone</th><th>W</th><th>F1_3</th><th>F1_6</th><th>ρ</th><th>pos recall</th><th>note</th></tr>
+  </thead>
+  <tbody>
+    <tr class="baseline"><td class="l model">XLM-R-large</td><td>iso (ref)</td><td>0.276</td><td>0.126</td><td>—</td><td>0.00</td><td>majority-collapse</td></tr>
+    <tr><td class="l model">XLM-R-large</td><td>W=10</td><td class="mid">0.347</td><td class="meh">0.177</td><td>0.206</td><td class="meh">0.061</td><td>sliver-rescue (+0.07)</td></tr>
+    <tr class="warn"><td class="l model">XLM-R-large</td><td>W=20</td><td class="bad">0.290</td><td class="bad">0.115</td><td>0.165</td><td class="bad">0.015</td><td>re-collapsing</td></tr>
+    <tr class="warn"><td class="l model">XLM-R-large</td><td>W=30</td><td class="bad">0.276</td><td class="bad">0.138</td><td>0.136</td><td class="bad">0.000</td><td>full collapse</td></tr>
+    <tr class="family-gap"><td colspan="7"></td></tr>
+    <tr class="baseline"><td class="l model">XLM-R-parla</td><td>iso (ref)</td><td>0.276</td><td>0.126</td><td>—</td><td>0.00</td><td>majority-collapse</td></tr>
+    <tr><td class="l model">XLM-R-parla</td><td>W=10</td><td class="mid">0.368</td><td class="meh">0.175</td><td>0.202</td><td class="meh">0.108</td><td>sliver-rescue (best of the three)</td></tr>
+    <tr><td class="l model">XLM-R-parla</td><td>W=20</td><td class="mid">0.346</td><td class="meh">0.166</td><td>0.216</td><td class="meh">0.064</td><td>fading</td></tr>
+    <tr class="warn"><td class="l model">XLM-R-parla</td><td>W=30</td><td class="bad">0.320</td><td class="bad">0.128</td><td>0.193</td><td class="bad">0.012</td><td>re-collapsing</td></tr>
+    <tr class="family-gap"><td colspan="7"></td></tr>
+    <tr class="baseline"><td class="l model">XLM-R-parlasent</td><td>iso (ref)</td><td class="win"><strong>0.469</strong></td><td class="good">0.238</td><td>—</td><td>0.15</td><td>best overall cell</td></tr>
+    <tr><td class="l model">XLM-R-parlasent</td><td>W=10</td><td class="good">0.453</td><td class="good">0.238</td><td>0.238</td><td class="good">0.274</td><td>−0.016 vs iso</td></tr>
+    <tr><td class="l model">XLM-R-parlasent</td><td>W=20</td><td class="good">0.438</td><td class="good">0.214</td><td>0.214</td><td class="good">0.312</td><td>−0.031 vs iso</td></tr>
+    <tr><td class="l model">XLM-R-parlasent</td><td>W=30</td><td class="good">0.445</td><td class="good">0.218</td><td>0.236</td><td class="good">0.385</td><td>−0.024 vs iso · best pos recall</td></tr>
+    <tr class="family-gap"><td colspan="7"></td></tr>
+    <tr class="baseline"><td class="l">(reference) OR Flash iso FULLROG</td><td>—</td><td>0.546</td><td>0.281</td><td>0.353</td><td>—</td><td>Report 2</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>R_full training, n=10,544. FULLROG test n=2233.
+Run: <code>runs/from_remote/Full_ROG_dia-v2_XLM_test/finetune_20261118_160746/</code> (ctx) · <code>runs/finetune_20261118_132942/</code> (iso).</em></p>
+
+<div class="init-concl neg">
+<strong>Context HURTS local fine-tune — opposite of Flash.</strong> Every W is below parlasent iso 0.469 (−0.016 to −0.031).
+On the collapsed backbones (large, parla) W=10 briefly sliver-rescues by giving the model <em>something</em> to put sentiment
+on, but re-collapses by W=20. Positive recall climbs with W (0.15 → 0.39 on parlasent) because extra context nudges parlasent
+off neutral, but at a macro-F1 cost.
+<strong>Why the asymmetry with Flash?</strong> R_full is only ~10 k rows. Flash has world/language priors to anchor on; a
+small-head fine-tune has to learn the <code>[TARGET]</code> anchor from scratch and doesn't get there on this training-data scale.
+Context is a tool for pretrained giants, not for small-head fine-tunes on small data.
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Q4 — Where does context win vs iso? <span class="sub">by target word count · parlasent × R_full · FULLROG</span></h2>
+
+<p class="table-cap">Envelope of F1_3 across context W × target word count. Baseline plane uses iso F1_3 = 0.469.</p>
+
+<figure>
+  <img class="figure" src="img/ctx_envelope_parlasent_R_full_words_FULLROG.png"
+       alt="XLM-R-parlasent × R_full F1_3 (FULLROG n=2233) across context W × target word count">
+  <figcaption>Words · peak 0.563 at W=10, 6+ words.</figcaption>
+</figure>
+
+<div class="init-concl">
+<strong>Parlasent only beats iso at long targets.</strong> Every W is <em>below</em> iso 0.469 at 1-word targets (0.29–0.33);
+only the 6+ words bin shows a lift (0.56 at W=10). Monotone in word count at every W.
+<strong>Local-vs-Flash gap at matched slice: ~−0.17 F1_3.</strong> At W=10, 6+ words: Flash 0.728 vs parlasent 0.563.
+The parlasent envelope is a scaled-down Flash envelope with the peak clipped early on the context axis.
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2 id="open">Q5 — What's queued but not yet answered?</h2>
+
+<p class="table-cap">Open probes informed by the answers above.</p>
+
+<table>
+  <thead><tr><th class="l">probe</th><th>why</th><th>status</th></tr></thead>
+  <tbody>
+    <tr><td class="l"><strong>Report 2 + 4 rerun on Chirp3 ASR text</strong></td><td>Gold text is a production fantasy — Chirp3 ASR gives the realistic input. Flash gold W=40 = 0.621; parlasent gold = 0.469. ASR delta is the headline story.</td><td class="good">closed — Q6 below. Flash ASR = 0.567 (−0.054); SPR_full gold = 0.497 (new best local). Report 7 Q6.</td></tr>
+    <tr><td class="l"><strong>Scaling R_full past 10 k rows</strong></td><td>Context hurt at 10 k (Q3); Flash wins at W=40 because it has world-scale pretraining. Does scaling training data close the gap?</td><td>partially answered: SPR_full (747 k) = 0.497 (+0.028 vs R_full). Gap to Flash remains −0.124.</td></tr>
+    <tr><td class="l"><strong>SPR_full triple mixture</strong></td><td>Q2 showed SR_full costs 0.052 ROG. Adding P (ParlaSpeech self-labels) may add scale without the S-dilution penalty.</td><td class="good">closed — Q6. SPR_full = 0.497 F1_3: scale wins over S-dilution. +0.028 vs R_full gold.</td></tr>
+    <tr><td class="l"><strong>CORN ordinal regression</strong></td><td>Q2 6-cls F1 maxes at 0.298 (parla · SPR, 2 s-filtered). CORN lifted text 6-cls to 0.549 in ParlaSent paper — may be the 6-cls lane unlock.</td><td>needs new loss + head class in <code>scripts/4_finetune_text/</code></td></tr>
+    <tr><td class="l"><strong>Full-ROG IAA ceiling</strong></td><td>Current 0.699 is on 170-subset only. Need the full-ROG IAA as the honest ceiling for every cell in this report.</td><td class="good">closed — 0.708 (Report 1 + 7; full-ROG annotator ↔ curator diff confirmed).</td></tr>
+  </tbody>
+</table>
+
+<hr>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2 id="q6">Q6 — Post-fix ASR-train matrix <span class="sub">2026-11-26 · 3 backbones × {S, R_full_ASR, SR_full_ASR} · dev metric on ROG ASR dev only</span></h2>
+
+<p class="finding">
+First clean matrix after the dev-metric fix. <strong>Best local ASR cell: parlasent × R_full_ASR = 0.430 F1_3</strong>
+on <code>rog_dia_full_asr</code> test (0.459 on gold test — ASR-trained model does slightly better on gold input, as
+expected: gold is cleaner). <strong>Adding S hurt on both slices</strong> (SR_full_ASR 0.397/0.414) — opposite of the
+pre-fix finding. Parlasent ZS on ASR (no training) = 0.386.
+</p>
+
+<p class="table-cap">Post-fix 9-cell matrix. All rows parlasent backbone; full matrix (3 backbones × 3 mixtures) in the run dir. Both test columns are n=2233.</p>
+
+<table>
+  <thead>
+    <tr><th class="l">mixture</th><th>trained on</th><th>train_n</th><th>F1_3 gold test</th><th>F1_3 ASR test</th><th>ρ ASR</th><th>R² ASR</th></tr>
+  </thead>
+  <tbody>
+    <tr class="baseline"><td class="l">ParlaSent ZS (no finetune)</td><td>—</td><td>—</td><td>0.457 (prev)</td><td>0.386</td><td>0.097</td><td>—</td></tr>
+    <tr><td class="l">parlasent × S</td><td>gold ParlaSent only</td><td>2,054</td><td>0.428</td><td>0.391</td><td>0.119</td><td>−0.786</td></tr>
+    <tr class="warn"><td class="l"><strong>parlasent × R_full</strong> <em style="color:#2a7a4a;">(new best local, gold train)</em></td><td>gold ROG only</td><td>10,544</td><td class="win"><strong>0.487</strong></td><td class="win"><strong>0.464</strong></td><td>0.210</td><td>−0.010</td></tr>
+    <tr><td class="l">parlasent × R_full_ASR</td><td>ASR ROG only</td><td>10,544</td><td class="good">0.459</td><td class="good">0.430</td><td>0.170</td><td>−0.030</td></tr>
+    <tr><td class="l">parlasent × SR_full</td><td>gold ParlaSent + gold ROG</td><td>12,598</td><td class="good">0.417</td><td class="good">0.405</td><td>0.180</td><td>−0.003</td></tr>
+    <tr><td class="l">parlasent × SR_full_ASR</td><td>gold ParlaSent + ASR ROG</td><td>12,598</td><td class="good">0.414</td><td class="good">0.397</td><td>0.179</td><td>0.041</td></tr>
+    <tr class="family-gap"><td colspan="7"></td></tr>
+    <tr class="baseline"><td class="l">majority-neutral baseline</td><td>—</td><td>—</td><td>0.278</td><td>0.278</td><td>—</td><td>—</td></tr>
+    <tr class="ceiling"><td class="l">OR Flash W=40 ASR text</td><td>—</td><td>—</td><td>—</td><td>0.567</td><td>0.397</td><td>—</td></tr>
+    <tr class="ceiling"><td class="l">OR Flash W=40 gold text</td><td>—</td><td>—</td><td>0.621</td><td>—</td><td>0.470</td><td>—</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>All rows tested on rog_dia_full test (n=2233, gold) and rog_dia_full_asr test (n=2233, Chirp3 transcripts). dev_n = {rog_dia_full: 881, rog_dia_full_asr: 881}.
+Run: <code>runs/from_remote/Full_ROG_dia-v2_XLM_test/finetune_POSTFIX_SxRASRxSRASR_20261126_095153/</code>.
+Timing: S 11 min, R_full_ASR 10 min, SR_full_ASR 13 min (per parlasent backbone). Also contains xlm-r-large and xlm-r-parla backbone cells; all underperform parlasent on ROG.</em></p>
+
+<div class="init-concl">
+<strong>Headlines flip post-fix.</strong>
+(1) <strong>R_full_ASR alone is the best local cell for ASR deployment at F1_3 = 0.430</strong>. Adding ParlaSent S
+hurts both slices — the pre-fix "S anchors the head" story was an artefact of bad best-epoch selection.
+(2) ASR-trained model scores HIGHER on gold test (0.459) than ASR test (0.430) — ASR noise at test time is a real penalty even for an ASR-trained model; gold input is just cleaner.
+(3) <strong>Gap to Flash W=40 ASR = 0.567</strong> is −0.137. Closing it needs either (a) more training data,
+(b) a better backbone, (c) a different loss / ordinal head, or (d) PR_full_ASR / SPR_full_ASR — but those must be <em>re-run</em> because their previous numbers were dev-metric-contaminated.
+</div>
+
+<div class="init-concl neg">
+<strong>What's still needed before this chapter is clean:</strong>
+PR_full_ASR, SPR_full_ASR (ASR-train side), and R_full / SR_full / PR_full / SPR_full (gold-train side) all need reruns under the new dev metric. Until then, treat tables Q1 – Q5 above as suspect / superseded.
+</div>
+
+<footer>
+Matrix runs: <code>runs/finetune_20261118_132942/</code> (iso mixing) · <code>runs/from_remote/Full_ROG_dia-v2_XLM_test/finetune_20261118_160746/</code> (ctx sweep).
+Rerun: <code>scripts/4_finetune_text/run_matrix.py</code>. Context prep: <code>scripts/1_data_prep/prep_rog_context.py</code>.
+Envelope render: <code>scripts/6_sent_duration/render_parlasent_ctx_envelope_fullrog.py</code>. Commands: <code>COMMANDS.md</code> §3.3.
+</footer>
+
+<section class="bib">
+  <h2>References</h2>
+  <ol>
+    <li id="bib-parlasent">Mochtak, M., Rupnik, P., Ljubešić, N. (2024).
+      <em>The ParlaSent Multilingual Training Dataset for Sentiment Identification in Parliamentary Proceedings.</em>
+      LREC-COLING 2024.
+      <a href="https://arxiv.org/abs/2309.09783">arXiv:2309.09783</a>.
+      Model: <a href="https://huggingface.co/classla/xlm-r-parlasent"><code>classla/xlm-r-parlasent</code></a>.</li>
+    <li id="bib-parlaspeech">Ljubešić, N., Rupnik, P. et al. (2024).
+      <em>ParlaSpeech: Automatic generation of parliamentary speech corpora.</em>
+      Corpus: <a href="http://hdl.handle.net/11356/1834"><code>ParlaSpeech-SI</code></a>.
+      Source of the parliament-speech transcripts + XLM-R-parlasent self-labels used as the <code>P</code> training mixture.</li>
+    <li id="bib-xlmr">Conneau, A., Khandelwal, K., Goyal, N., Chaudhary, V., Wenzek, G., Guzmán, F., Grave, E., Ott, M., Zettlemoyer, L., Stoyanov, V. (2020).
+      <em>Unsupervised Cross-lingual Representation Learning at Scale.</em>
+      ACL 2020.
+      <a href="https://arxiv.org/abs/1911.02116">arXiv:1911.02116</a>.
+      <a href="https://huggingface.co/FacebookAI/xlm-roberta-large"><code>FacebookAI/xlm-roberta-large</code></a> backbone and continue-pretrained variants.</li>
+    <li id="bib-xlmrparla">Mochtak, M., Rupnik, P., Ljubešić, N. (2024).
+      <em>XLM-R-parla</em>: parliamentary-domain continue-pretrained XLM-R-large.
+      Model: <a href="https://huggingface.co/classla/xlm-r-parla"><code>classla/xlm-r-parla</code></a>. Released with ParlaSent [<a href="#bib-parlasent">1</a>].</li>
+  </ol>
+</section>
+
+</body>
+</html>

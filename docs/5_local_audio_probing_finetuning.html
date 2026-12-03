@@ -15,44 +15,481 @@
   <a href="3_open_router_probing_audio.html">3 · OR audio</a> <span class="sep">·</span>
   <a href="4_local_text_probing_finetuning.html">4 · local text</a> <span class="sep">·</span>
   <span class="current">5 · local audio</span> <span class="sep">·</span>
-  <a href="6_sentiment_signal_in_duration.html">6 · duration</a>
+  <a href="6_sentiment_signal_in_duration.html">6 · duration</a> <span class="sep">·</span>
+  <a href="7_asr_chirp3.html">7 · ASR</a>
 </nav>
 
 <h1>Local — audio fine-tuning
-  <span class="sub">Placeholder. The deliverable goes here when it is on the board.</span>
+  <span class="sub">Three wav2vec-family audio encoders × training-data mixtures (ROG + ParlaSpeech-SI) ×
+  freeze-strategy × classification-vs-regression. Evaluated on full ROG test (n=2233).
+  All numbers below are best phase-2 (TEST) epoch macro F1 (classification) or Spearman ρ (regression).</span>
 </h1>
 
-<div class="placeholder">
-  <strong>Nothing to show yet.</strong>
-  This page is the eventual home of the transformer speech-sentiment regressor for Slovenian
-  dialogue — the deliverable the other five reports are building toward. Expect the first numbers
-  after:
-  <ul style="margin: 2mm 0 0 0">
-    <li>the full-ROG text matrix (Report 4) picks a winning recipe on the unfiltered distribution, and</li>
-    <li>a wav2vec-family audio encoder has been plumbed in on top of (or in parallel to) that text recipe.</li>
-  </ul>
+<details style="margin: 0.5em 0 1em 0;">
+<summary style="cursor: pointer; font-weight: 600;">Backbones, mixtures, freeze strategies — the shorthand</summary>
+<table style="margin-top: 0.5em;">
+  <thead><tr><th class="l">key</th><th class="l">meaning</th></tr></thead>
+  <tbody>
+    <tr><td class="l"><code>wav2vec2-base</code></td><td class="l">facebook/wav2vec2-base, 95 M params, raw-waveform CNN features</td></tr>
+    <tr><td class="l"><code>xls-r-300m</code></td><td class="l">facebook/wav2vec2-xls-r-300m, 300 M params, multilingual pretrain</td></tr>
+    <tr><td class="l"><code>w2v-BERT-2.0</code></td><td class="l">facebook/w2v-bert-2.0, SeamlessM4T-family, log-Mel features (<a href="#det-collator">collator patch</a>)</td></tr>
+    <tr><td class="l"><code>R_full</code></td><td class="l">ROG-Dialog v2 train, unfiltered (~10.5 k rows, ~9 h audio)</td></tr>
+    <tr><td class="l"><code>P_200h / P_500h</code></td><td class="l">ParlaSpeech-SI subset capped at 200 / 500 h, speaker-disjoint 80/10/10</td></tr>
+    <tr><td class="l"><code>PR_200h / PR_500h</code></td><td class="l"><code>P_200h / P_500h</code> + <code>R_full</code>, shuffled, unified <code>sentiment_f</code> on [0, 5]</td></tr>
+    <tr><td class="l"><code>F0</code></td><td class="l">freeze conv feature extractor only (default); transformer + head trainable</td></tr>
+    <tr><td class="l"><code>F1</code></td><td class="l">freeze entire encoder; head-only probe</td></tr>
+    <tr><td class="l"><code>F2</code></td><td class="l">partial freeze (bottom-N transformer layers); <em>not yet run</em></td></tr>
+    <tr><td class="l"><code>cls3 / cls6</code></td><td class="l">3-cls (negative/neutral/positive) / 6-cls (predominantly* ↔ mixed* ↔ neutral*)</td></tr>
+    <tr><td class="l"><code>regr</code></td><td class="l">regression on <code>sentiment_f</code> ∈ [0, 5] (ROG label_scale), Spearman ρ on TEST</td></tr>
+    <tr><td class="l"><code>sqrt</code></td><td class="l"><code>class_weighting="sqrt_inverse"</code> on TRAIN class frequencies</td></tr>
+  </tbody>
+</table>
+</details>
+
+<!-- ============================================================= -->
+<h2>Baselines &amp; reference planes</h2>
+<span class="entry-date">as of 2026-11-23</span>
+
+<p class="table-cap">Everything below is judged against this table.</p>
+
+<table>
+  <thead>
+    <tr><th class="l">reference</th><th>F1_3</th><th>note</th></tr>
+  </thead>
+  <tbody>
+    <tr class="baseline"><td class="l">majority-neutral baseline</td><td>0.278</td><td>72 % neutral prior</td></tr>
+    <tr class="baseline"><td class="l">ParlaSent 0-shot text (stock)</td><td>0.457</td><td>Report 4, same TEST</td></tr>
+    <tr class="ceiling"><td class="l">local text ceiling (XLM-R-parlasent × R_full)</td><td>0.469</td><td>Report 4 — <strong>deliverable target</strong></td></tr>
+    <tr class="ceiling"><td class="l">audio-OR LLM ceiling (Gemini, 170-subset)</td><td>~0.55</td><td>Report 3 — stretch target</td></tr>
+    <tr class="ceiling"><td class="l">text-OR LLM ceiling (Flash W=40 FULLROG)</td><td>0.621</td><td>Report 2</td></tr>
+    <tr class="ceiling"><td class="l">IAA ceiling — annotator ↔ curator (FULLROG)</td><td>0.708</td><td>full-ROG test n=2232; 170-subset was 0.699 (virtually identical)</td></tr>
+    <tr class="family-gap"><td colspan="3"></td></tr>
+    <tr><td class="l model"><strong>best audio to date</strong> (xls-r-300m · sqrt · e20 · F0 · seed=91)</td><td class="good"><strong>0.395</strong></td><td>Phase 4.4 · −0.074 below local-text ceiling</td></tr>
+  </tbody>
+</table>
+
+<div class="init-concl">
+<strong>Current standing.</strong> Audio floor is <code>F1_3 = 0.395</code>; three-seed mean at the winning
+recipe is <code>0.388 ± 0.007</code>. Still <code>−0.074</code> below the local-text ceiling (0.469).
+Nine knob-level questions below; each one answered once and conclusively from the completed cells.
 </div>
 
-<footer>
-Plan drafts and literature sweeps in <code>misc/</code>; code goes under
-<code>scripts/5_finetune_audio/</code>.
-</footer>
+<hr>
 
-<section class="bib">
-  <h2>References</h2>
-  <ol>
-    <li id="bib-parlasent">Mochtak, M., Rupnik, P., Ljubešić, N. (2024).
-      <em>The ParlaSent Multilingual Training Dataset for Sentiment Identification in Parliamentary Proceedings.</em>
-      LREC-COLING 2024. <a href="https://arxiv.org/abs/2309.09783">arXiv:2309.09783</a>.</li>
-    <li id="bib-parlaspeech">Ljubešić, N., Rupnik, P. et al. (2024).
-      <em>ParlaSpeech: Automatic generation of parliamentary speech corpora.</em>
-      <a href="http://hdl.handle.net/11356/1834"><code>ParlaSpeech-SI</code></a> — audio + transcripts used in this report's P training mixture.</li>
-    <li id="bib-wav2vec">Baevski, A., Zhou, Y., Mohamed, A., Auli, M. (2020).
-      <em>wav2vec 2.0: A Framework for Self-Supervised Learning of Speech Representations.</em>
-      NeurIPS 2020. <a href="https://arxiv.org/abs/2006.11477">arXiv:2006.11477</a>.
-      Candidate audio backbone for the fine-tune track.</li>
-  </ol>
-</section>
+<!-- ============================================================= -->
+<h2>Q1 — Which backbone wins? <span class="sub">knob: <code>model_name</code></span></h2>
+
+<p class="table-cap">Best cell per backbone at the anchor recipe (<code>sqrt · F0 · R_full · e20 · lr3e-5</code>,
+default seed unless noted).</p>
+
+<table>
+  <thead><tr><th class="l">backbone</th><th>best F1_3</th><th>at</th><th>Δ vs xls-r</th></tr></thead>
+  <tbody>
+    <tr><td class="l model"><strong>xls-r-300m</strong></td><td class="win"><strong>0.395</strong></td><td>e20 · seed=91 (P4.4)</td><td>—</td></tr>
+    <tr><td class="l model">wav2vec2-base</td><td class="mid">0.344</td><td>e30 · lr1e-5 (P4.4)</td><td class="bad">−0.051</td></tr>
+    <tr><td class="l model">w2v-BERT-2.0</td><td class="mid">0.341</td><td>e10 · lr3e-5 (P4.3) · <a href="#det-collator">post-patch</a></td><td class="bad">−0.054</td></tr>
+  </tbody>
+</table>
+
+<div class="init-concl">
+<strong>xls-r-300m leads by ~5 F1 points.</strong> Multilingual pretrain beats English-only wav2vec2-base
+and Mel-feature w2v-BERT-2.0. Both smaller backbones close some of the gap at their own best recipe but
+neither crosses xls-r. w2v-BERT is viable only after the collator patch and its own LR dial-in.
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Q2 — How much training time? <span class="sub">knob: <code>num_epochs</code></span></h2>
+
+<p class="table-cap">Anchor: <code>xls-r-300m · sqrt · lr3e-5 · F0 · R_full</code>.</p>
+
+<table>
+  <thead><tr><th class="l">epochs</th><th>F1_3</th><th>notes</th></tr></thead>
+  <tbody>
+    <tr><td class="l">e10</td><td class="mid">0.337</td><td>P4.2 R1</td></tr>
+    <tr><td class="l">e20</td><td class="win"><strong>0.386</strong> (seed 1234) · 0.382 (seed 5678) · <strong>0.395</strong> (seed 91)</td><td>P4.3 / P4.4 · 3-seed mean 0.388 ± 0.007</td></tr>
+    <tr><td class="l">e30</td><td class="mid">0.374</td><td>P4.4 — regression within noise</td></tr>
+    <tr><td class="l">e40</td><td class="good">0.394</td><td>P4.4 — recovers, matches best e20 seed</td></tr>
+  </tbody>
+</table>
+
+<div class="init-concl">
+<strong>e20 is the sweet spot.</strong> e10 → e20 is +0.05; e20 → e40 is noise. More epochs do not buy
+anything the e20 seed-91 recipe doesn't already deliver.
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Q3 — Which learning rate? <span class="sub">knob: <code>learning_rate</code></span></h2>
+
+<p class="table-cap">Anchor: <code>xls-r-300m · sqrt · e20 · F0 · R_full</code>.</p>
+
+<table>
+  <thead><tr><th class="l">lr</th><th>F1_3</th><th>notes</th></tr></thead>
+  <tbody>
+    <tr><td class="l">1e-5</td><td class="mid">0.343</td><td>P4.4 — too slow to escape prior</td></tr>
+    <tr><td class="l"><strong>3e-5</strong></td><td class="win"><strong>0.386 (0.395 seed=91)</strong></td><td>default; confirmed best</td></tr>
+    <tr><td class="l">5e-5</td><td class="mid">0.368</td><td>P4.4 — slightly overshoots</td></tr>
+    <tr><td class="l">1e-4</td><td class="bad">collapsed</td><td>P4.3 · observed on w2v-BERT; not retried on xls-r</td></tr>
+  </tbody>
+</table>
+
+<div class="init-concl">
+<strong>3e-5 confirmed.</strong> Both the halving (1e-5) and the 1.67× nudge (5e-5) lose F1; the high-LR
+regime kills training entirely. Default HF LR is the right pick.
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Q4 — Does adding ParlaSpeech help? <span class="sub">knob: <code>train_mixture</code> (regression lane)</span></h2>
+
+<p class="table-cap">Spearman ρ on ROG test. Anchor: <code>xls-r-300m · regr · e10 · lr3e-5 · F0</code>
+(mixture classification is <a href="#open">queued</a>, not yet run).</p>
+
+<table>
+  <thead><tr><th class="l">mixture</th><th>ρ</th><th>notes</th></tr></thead>
+  <tbody>
+    <tr><td class="l">R_full (ROG only)</td><td class="bad">0.034</td><td>baseline for the regression lane</td></tr>
+    <tr><td class="l">PR_200h</td><td class="mid">0.050 / 0.060 / 0.082</td><td>3 seeds · mean 0.064</td></tr>
+    <tr><td class="l">PR_500h</td><td class="good"><strong>0.082 / 0.100</strong></td><td>2 seeds · mean 0.091 · best cell</td></tr>
+  </tbody>
+</table>
+
+<div class="init-concl">
+<strong>Mixture lifts regression by ~0.05 ρ; volume plateaus near 200 h.</strong> Adding ParlaSpeech on top
+of R_full roughly doubles Spearman, but the step from 200 h → 500 h is &lt; 0.02. The mixture-train data is
+helping the regression head learn an ordinal direction; more volume is not the bottleneck.
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Q5 — Classification or regression? <span class="sub">knob: <code>task_type</code></span></h2>
+
+<p class="table-cap">Best cell in each lane, same backbone family.</p>
+
+<table>
+  <thead><tr><th class="l">task</th><th>metric</th><th>best</th><th>vs lane-baseline</th></tr></thead>
+  <tbody>
+    <tr><td class="l">classification (3-cls)</td><td>F1_3</td><td class="win"><strong>0.395</strong></td><td>+0.117 vs 0.278 majority</td></tr>
+    <tr><td class="l">regression (sentiment_f ∈ [0, 5])</td><td>Spearman ρ</td><td class="mid">0.100</td><td>+0.100 vs ρ=0 random</td></tr>
+  </tbody>
+</table>
+
+<div class="init-concl">
+<strong>Classification is the live lane.</strong> Regression on the ordinal <code>sentiment_f</code> target
+plateaus an order of magnitude below what classification extracts from the same signal with the same
+backbone. Either the audio ordinal direction is thinner than in text (XLM-R-parlasent gets ρ ≈ 0.55 with
+CORN loss), or audio regression needs its own recipe pass. <strong>Not the lane to invest more in.</strong>
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Q6 — 3-class or 6-class? <span class="sub">knob: <code>n_classes</code> × class-weighting recipe</span></h2>
+
+<p class="table-cap">Anchor: <code>xls-r-300m · e20 · lr3e-5 · F0 · R_full</code>. 6-cls recipe variants from Phase 4.5.</p>
+
+<table>
+  <thead><tr><th class="l">cell</th><th class="l">recipe</th><th>F1</th><th>note</th></tr></thead>
+  <tbody>
+    <tr><td class="l">3-cls (baseline)</td><td class="l">sqrt_inverse</td><td class="win"><strong>0.395</strong></td><td>the production recipe</td></tr>
+    <tr class="family-gap"><td colspan="4"></td></tr>
+    <tr><td class="l">6-cls sqrt</td><td class="l">sqrt_inverse (P4.4)</td><td class="meh">0.175</td><td>baseline, 6 classes</td></tr>
+    <tr><td class="l">6-cls invfreq</td><td class="l">inverse_freq</td><td class="bad">0.158</td><td>stronger upweight — worse than sqrt</td></tr>
+    <tr><td class="l">6-cls maxratio20</td><td class="l">max_class_ratio=20</td><td class="bad">0.179</td><td>tail collapse to Other — flat</td></tr>
+    <tr><td class="l">6-cls droprare</td><td class="l">sqrt, drop mixedNeg+mixedPos (4 cls)</td><td class="mid">0.273</td><td>easier task (only 4 classes)</td></tr>
+    <tr><td class="l">6-cls e30 droprare+invfreq</td><td class="l">e30, invfreq, drop rare (4 cls)</td><td class="mid">0.254</td><td>combined — no additional lift</td></tr>
+  </tbody>
+</table>
+
+<div class="init-concl neg">
+<strong>6-cls is structurally stuck.</strong> On the full 6-class task, no recipe from P4.5 beats P4.4's sqrt baseline (0.175);
+<code>invfreq</code> is worse (0.158) and <code>max_class_ratio=20</code> is flat (0.179). Only when we <em>drop</em>
+the two rare classes (<code>mixedNegative</code>, <code>mixedPositive</code>) does the macro-F1 lift to 0.273 — but
+that's a 4-class task, not a solution to 6-cls.
+<strong>The rare-class tail (92 and 110 train rows) cannot be rescued by class weighting alone.</strong>
+Report 3-cls (F1_3 = 0.395) as the production number; 6-cls awaits either substantially more labelled data in
+<code>mixedNeg</code>/<code>mixedPos</code> or a <strong>CORN ordinal regression</strong> approach (see Q9).
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Q7 — What freeze strategy? <span class="sub">knob: freeze depth</span></h2>
+
+<p class="table-cap">Anchor: <code>xls-r-300m · sqrt · e20 · lr3e-5 · R_full</code>.</p>
+
+<table>
+  <thead><tr><th class="l">freeze</th><th>backbone</th><th>config</th><th>F1_3</th><th>vs F0</th></tr></thead>
+  <tbody>
+    <tr><td class="l"><strong>F0</strong> (default)</td><td class="l model">xls-r-300m</td><td>transformer + head</td><td class="win"><strong>0.395</strong></td><td>—</td></tr>
+    <tr class="warn"><td class="l">F1 (head-only)</td><td class="l model">all backbones</td><td>head only</td><td class="bad">0.276</td><td class="bad">−0.12</td></tr>
+    <tr class="family-gap"><td colspan="5"></td></tr>
+    <tr><td class="l">F2-6 (freeze bottom 6/24)</td><td class="l model">xls-r-300m</td><td>e20·lr3e-5·sqrt·R_full</td><td class="bad">0.285</td><td class="bad">−0.11</td></tr>
+    <tr><td class="l">F2-12 (freeze bottom 12/24)</td><td class="l model">xls-r-300m</td><td>e20·lr3e-5·sqrt·R_full</td><td class="bad">0.278</td><td class="bad">−0.12</td></tr>
+    <tr><td class="l">F2-12 seed=91</td><td class="l model">xls-r-300m</td><td>e20·lr3e-5·sqrt·R_full·seed=91</td><td class="bad">0.285</td><td class="bad">−0.11</td></tr>
+    <tr><td class="l">F2-18 (freeze bottom 18/24)</td><td class="l model">xls-r-300m</td><td>e20·lr3e-5·sqrt·R_full</td><td class="bad">0.278</td><td class="bad">−0.12</td></tr>
+    <tr><td class="l">F2-3 (freeze bottom 3/12)</td><td class="l model">wav2vec2-base</td><td>e20·lr1e-5·sqrt·R_full</td><td class="mid">0.331</td><td class="meh">−0.064</td></tr>
+    <tr><td class="l">F2-6 (freeze bottom 6/12)</td><td class="l model">wav2vec2-base</td><td>e20·lr1e-5·sqrt·R_full</td><td class="mid">0.321</td><td class="meh">−0.074</td></tr>
+    <tr><td class="l">F2-12 (freeze bottom 12/24)</td><td class="l model">w2v-BERT-2.0</td><td>e20·lr3e-5·sqrt·R_full·bs8·ga4</td><td class="mid">0.341</td><td class="meh">−0.054</td></tr>
+  </tbody>
+</table>
+
+<div class="init-concl neg">
+<strong>F2 partial freeze is a dead end on xls-r.</strong> All four xls-r F2 depths (6/12/12s91/18) land at F1_3 ≈ 0.28,
+indistinguishable from the F1 head-only collapse (0.276). Freezing <em>any</em> bottom transformer layers on xls-r
+kills the task.
+<strong>Smaller backbones tolerate F2 slightly</strong> (w2v2-base F2-3 = 0.331, wbert F2-12 = 0.341) — bottom-layer features
+are more generic there, so the top layers can still fit sentiment — but neither crosses F0 xls-r (0.395).
+<strong>F0 full-trainable on xls-r remains the only working regime.</strong>
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Q8 — How stable across seeds? <span class="sub">knob: <code>seed</code></span></h2>
+
+<p class="table-cap">Anchor: <code>xls-r-300m · sqrt · e20 · lr3e-5 · F0 · R_full</code> (the winning recipe).</p>
+
+<table>
+  <thead><tr><th class="l">seed</th><th>F1_3</th><th>acc</th></tr></thead>
+  <tbody>
+    <tr><td class="l">1234 (default)</td><td class="good">0.386</td><td>0.609</td></tr>
+    <tr><td class="l">5678</td><td class="good">0.382</td><td>0.614</td></tr>
+    <tr><td class="l"><strong>91</strong></td><td class="win"><strong>0.395</strong></td><td>0.610</td></tr>
+    <tr class="family-gap"><td colspan="3"></td></tr>
+    <tr class="baseline"><td class="l">3-seed mean ± σ</td><td><strong>0.388 ± 0.007</strong></td><td>—</td></tr>
+  </tbody>
+</table>
+
+<div class="init-concl">
+<strong>Noise band is tight (±0.007).</strong> The headline 0.395 is at the high end of the band but not a
+fluke — it's within ~1σ of the mean. Report 0.388 ± 0.007 as the honest recipe-level number; cite 0.395 as
+the best single cell.
+</div>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2 id="open">Q9 — What's queued but not yet answered?</h2>
+
+<p class="table-cap">Open probes informed by the answers above.</p>
+
+<table>
+  <thead><tr><th class="l">probe</th><th>why</th><th>status</th></tr></thead>
+  <tbody>
+    <tr><td class="l"><strong>Classification mixture</strong> PR_200h/cls3</td><td>Q4 showed PR mixture beats R_full in regression by +0.05 ρ. Classification equivalent not yet built.</td><td>needs subset-script <code>--emit_sentiment_3</code></td></tr>
+    <tr><td class="l"><strong>Ordinal regression (CORN)</strong> on xls-r</td><td>MSE regression plateaus at ρ ≈ 0.10 (Q5). 6-cls class-weighting all failed (Q6). CORN may unlock both lanes.</td><td>needs new loss + head class in SSP ch-4</td></tr>
+    <tr><td class="l"><strong>ParlaSpeech-matched eval</strong> on ROG test</td><td>Cross-domain generalisation check — does ROG-trained audio hold F1 on parliament audio?</td><td>needs PS test subset matched to ROG test <code>(duration, words)</code> distribution</td></tr>
+    <tr><td class="l"><strong>Chirp3-ASR'd ROG + text pipeline rerun</strong></td><td>Production models never see gold transcripts. Chirp3 tops SloBench ASR v2. Transcribe all of ROG-Dia v2 ✓, rerun Reports 2 + 4 on the ASR output.</td><td>full ROG ASR <strong>done</strong> (Report 7); text pipeline rerun pending</td></tr>
+    <tr><td class="l"><strong>HuBERT-base / HuBERT-large</strong></td><td>Three wav2vec-family backbones probed (Q1). HuBERT is the next architecture family before declaring backbone dim exhausted.</td><td>not spec'd</td></tr>
+    <tr><td class="l"><strong>Scaling R_full past 10 k rows</strong></td><td>Headroom check — xls-r F0 at 10 k lands at 0.395. What does doubling train data do?</td><td>needs PR_200h or PR_500h cls3 run; waits on open probe above</td></tr>
+    <tr><td class="l"><em>F2 partial freeze on xls-r</em></td><td class="l"><strong>answered in P4.5 (Q7)</strong>: dead end — all F2 depths (6/12/18) land at F1_3 ≈ 0.28.</td><td class="good">closed</td></tr>
+  </tbody>
+</table>
+
+<hr>
+
+<!-- ============================================================= -->
+<h2>Phase detail <span class="sub">— full cell-level breakdowns for the four completed phases</span></h2>
+
+<details style="margin-top: 0.5em;">
+  <summary style="font-size: 10.6pt; font-weight: 600;">Phase 4.5 (2026-11-23 → 24) — F2 freeze + 6-cls recipe sweep · 12 cells, all complete</summary>
+  <div class="body">
+    <p class="narrative" style="margin-top:0;">
+    Seven F2 freeze probes across three backbones (anchor <code>xls-r · e20 · sqrt · lr3e-5</code>; comparison F0 = 0.388 mean),
+    four 6-cls recipe variants on xls-r, one e20 LR=5e-5 × seed=91 variance.
+    <strong>Nothing beat P4.4's 0.395.</strong>
+    </p>
+    <table>
+      <thead>
+        <tr><th class="l">group</th><th class="l">cell</th><th class="l">backbone</th><th>config</th><th>F1</th><th>vs P4.4 best</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="l">F2 · xls-r</td><td class="l">p45_xlsr_Rfull_e20_cls3_F2-6</td><td class="l model">xls-r-300m</td><td>freeze 6/24</td><td class="bad">0.285</td><td class="bad">−0.11</td></tr>
+        <tr><td class="l">F2 · xls-r</td><td class="l">p45_xlsr_Rfull_e20_cls3_F2-12</td><td class="l model">xls-r-300m</td><td>freeze 12/24</td><td class="bad">0.278</td><td class="bad">−0.12</td></tr>
+        <tr><td class="l">F2 · xls-r</td><td class="l">p45_xlsr_Rfull_e20_cls3_F2-18</td><td class="l model">xls-r-300m</td><td>freeze 18/24 (top-6 trainable)</td><td class="bad">0.278</td><td class="bad">−0.12</td></tr>
+        <tr><td class="l">F2 · xls-r</td><td class="l">p45_xlsr_Rfull_e20_cls3_F2-12_seed91</td><td class="l model">xls-r-300m</td><td>freeze 12/24 · seed=91</td><td class="bad">0.285</td><td class="bad">−0.11</td></tr>
+        <tr><td class="l">F2 · w2v2</td><td class="l">p45_w2v2_Rfull_e20_cls3_F2-3</td><td class="l model">wav2vec2-base</td><td>freeze 3/12 · lr1e-5</td><td class="mid">0.331</td><td class="meh">−0.064</td></tr>
+        <tr><td class="l">F2 · w2v2</td><td class="l">p45_w2v2_Rfull_e20_cls3_F2-6</td><td class="l model">wav2vec2-base</td><td>freeze 6/12 · lr1e-5</td><td class="mid">0.321</td><td class="meh">−0.074</td></tr>
+        <tr><td class="l">F2 · w2v-BERT</td><td class="l">p45_wbert_Rfull_e20_cls3_F2-12</td><td class="l model">w2v-BERT-2.0</td><td>freeze 12/24 · bs8·ga4</td><td class="mid">0.341</td><td class="meh">−0.054</td></tr>
+        <tr class="family-gap"><td colspan="6"></td></tr>
+        <tr><td class="l">6-cls recipe</td><td class="l">p45_xlsr_Rfull_e20_cls6_invfreq</td><td class="l model">xls-r-300m</td><td>inverse_freq</td><td class="bad">0.158</td><td class="bad">−0.017 vs P4.4 sqrt</td></tr>
+        <tr><td class="l">6-cls recipe</td><td class="l">p45_xlsr_Rfull_e20_cls6_maxratio20</td><td class="l model">xls-r-300m</td><td>max_class_ratio=20</td><td class="bad">0.179</td><td class="meh">+0.004 flat</td></tr>
+        <tr><td class="l">6-cls recipe</td><td class="l">p45_xlsr_Rfull_e20_cls6_droprare</td><td class="l model">xls-r-300m</td><td>sqrt · drop mixedNeg+mixedPos (4-cls)</td><td class="mid">0.273</td><td class="good">+0.098 on reduced task</td></tr>
+        <tr><td class="l">6-cls recipe</td><td class="l">p45_xlsr_Rfull_e30_cls6_droprare_invfreq</td><td class="l model">xls-r-300m</td><td>e30 · invfreq · drop rare (4-cls)</td><td class="mid">0.254</td><td class="meh">+0.079 on reduced task</td></tr>
+        <tr><td class="l">variance</td><td class="l">p45_xlsr_Rfull_e20_cls3_lrmid_seed91</td><td class="l model">xls-r-300m</td><td>lr5e-5 · seed=91</td><td class="mid">0.362</td><td class="meh">−0.033</td></tr>
+      </tbody>
+    </table>
+    <p class="narrative"><strong>Outcome:</strong> three closed probes.
+    (1) <strong>F2 partial freeze is a dead end on xls-r</strong> (0.28 across all depths).
+    (2) <strong>LR=5e-5 × seed=91 (0.362) does not beat LR=3e-5 × seed=91 (0.395)</strong> — the lrmid+seed combo is sub-optimal.
+    (3) <strong>No 6-cls recipe rescues the rare-class tail.</strong> Dropping mixedNeg+mixedPos helps because the task is easier (4 classes), not because the method works.
+    </p>
+    <p style="font-size:8.4pt; color:#666; margin-top:0;"><em>Launch:
+    <code>python -u 43_run_task_list.py --mode full --use_gpu --list_dir senthunt_audio_p45</code>.
+    Task list: <code>slavic-speech-pipeline/4_instance_models/task_list.json</code>.
+    P4.4 snapshotted as <code>task_list_REF-2026-11-22.json</code>.</em></p>
+  </div>
+</details>
+
+<details style="margin-top: 1em;">
+  <summary style="font-size: 10.6pt; font-weight: 600;">Phase 4.4 (2026-11-22 → 23) — longer anneal, 6-cls, seed + LR variance · 12 cells</summary>
+  <div class="body">
+    <p class="narrative" style="margin-top:0;">
+    Produced the current best (F1_3 = 0.395, seed=91). e30 / e40 did not beat e20 — epochs saturated.
+    6-cls plateaued across all backbones (F1_6 ≤ 0.175); <code>sqrt_inverse</code> insufficient for the
+    four rare classes.
+    </p>
+
+    <p class="table-cap">3-cls results on ROG TEST (n=2233). All sqrt-inverse, F0, R_full.</p>
+    <table>
+      <thead><tr><th class="l">cell</th><th class="l">backbone</th><th>config</th><th>F1_3</th><th>acc</th><th>wall</th></tr></thead>
+      <tbody>
+        <tr><td class="l">p44_xlsr_Rfull_e20_cls3_seed91</td><td class="l model">xls-r-300m</td><td>e20 · lr3e-5 · seed=91</td><td class="win"><strong>0.395</strong></td><td>0.610</td><td>58m</td></tr>
+        <tr><td class="l">p44_xlsr_Rfull_e40_cls3</td><td class="l model">xls-r-300m</td><td>e40 · lr3e-5 · default seed</td><td class="win">0.394</td><td>0.631</td><td>112m</td></tr>
+        <tr><td class="l">p44_xlsr_Rfull_e20_cls3_seed5678</td><td class="l model">xls-r-300m</td><td>e20 · lr3e-5 · seed=5678</td><td class="good">0.382</td><td>0.614</td><td>57m</td></tr>
+        <tr><td class="l">p44_xlsr_Rfull_e30_cls3</td><td class="l model">xls-r-300m</td><td>e30 · lr3e-5 · default seed</td><td class="good">0.374</td><td>0.615</td><td>85m</td></tr>
+        <tr><td class="l">p44_xlsr_Rfull_e20_cls3_lrmid</td><td class="l model">xls-r-300m</td><td>e20 · <strong>lr5e-5</strong></td><td class="mid">0.368</td><td>0.644</td><td>56m</td></tr>
+        <tr><td class="l">p44_w2v2_Rfull_e30_cls3</td><td class="l model">wav2vec2-base</td><td>e30 · lr1e-5</td><td class="mid">0.344</td><td>0.609</td><td>49m</td></tr>
+        <tr><td class="l">p44_xlsr_Rfull_e20_cls3_lrlow</td><td class="l model">xls-r-300m</td><td>e20 · <strong>lr1e-5</strong></td><td class="mid">0.343</td><td>0.604</td><td>56m</td></tr>
+        <tr><td class="l">p44_wbert_Rfull_sqrt_e20_cls3</td><td class="l model">w2v-BERT-2.0</td><td>e20 · lr3e-5 · bs8·ga4</td><td class="mid">0.337</td><td>0.644</td><td>160m</td></tr>
+      </tbody>
+    </table>
+
+    <p class="table-cap" style="margin-top:1em;">6-cls results on ROG TEST. sqrt_inverse, F0, R_full.</p>
+    <table>
+      <thead><tr><th class="l">cell</th><th class="l">backbone</th><th>config</th><th>F1_6</th><th>acc</th><th>wall</th></tr></thead>
+      <tbody>
+        <tr><td class="l">p44_xlsr_Rfull_e20_cls6</td><td class="l model">xls-r-300m</td><td>e20 · lr3e-5</td><td class="mid">0.175</td><td>0.420</td><td>57m</td></tr>
+        <tr><td class="l">p44_xlsr_Rfull_e30_cls6</td><td class="l model">xls-r-300m</td><td>e30 · lr3e-5</td><td class="mid">0.173</td><td>0.402</td><td>84m</td></tr>
+        <tr><td class="l">p44_w2v2_Rfull_e20_cls6</td><td class="l model">wav2vec2-base</td><td>e20 · lr1e-5</td><td class="meh">0.145</td><td>0.476</td><td>33m</td></tr>
+        <tr class="warn"><td class="l">p44_wbert_Rfull_sqrt_e20_cls6</td><td class="l model">w2v-BERT-2.0</td><td>e20 · lr3e-5 · bs8·ga4</td><td class="bad">0.127</td><td>0.603</td><td>160m</td></tr>
+      </tbody>
+    </table>
+  </div>
+</details>
+
+<details style="margin-top: 1em;">
+  <summary style="font-size: 10.6pt; font-weight: 600;">Phase 4.3 (2026-11-21 → 22) — mixture matrix + freeze + regression axis · 22/27 cells</summary>
+  <div class="body">
+    <p class="narrative" style="margin-top:0;">
+    Twenty-seven-cell queue spanning phase-0 w2v-BERT patch verification + three stages (A: data-volume
+    probe, B: longer anneal / mixed heads, C: 500 h scale-up and seed-variance). Twenty-two cells completed;
+    <strong>five regression cells failed</strong> on an empty-split filter in the <code>P_200h</code> /
+    <code>P_500h</code> subsets (<code>sentiment_6</code> null on rows that had <code>sentiment_logit</code>;
+    subset script now requires both keys — regenerate to rerun).
+    </p>
+
+    <p class="table-cap">Classification cells on ROG 3-cls TEST (n=2233).</p>
+    <table>
+      <thead><tr><th class="l">cell</th><th class="l">backbone</th><th>config</th><th>F1_3</th><th>acc</th><th>wall</th><th>note</th></tr></thead>
+      <tbody>
+        <tr><td class="l">B_class_xlsr_Rfull_e20_F0</td><td class="l model">xls-r-300m</td><td>sqrt · e20 · lr3e-5 · F0</td><td class="win"><strong>0.386</strong></td><td>0.609</td><td>56m</td><td>+0.017 over iso v2</td></tr>
+        <tr><td class="l">phase0_sqrt_wbert_Rfull_class</td><td class="l model">w2v-BERT-2.0</td><td>sqrt · e10 · lr3e-5 · F0</td><td class="good">0.341</td><td>0.665</td><td>76m</td><td>collator patch works</td></tr>
+        <tr><td class="l">B_class_w2v2_Rfull_e20_F0</td><td class="l model">wav2vec2-base</td><td>sqrt · e20 · lr1e-5 · F0</td><td class="mid">0.310</td><td>0.682</td><td>31m</td><td>+0.025 vs iso v2</td></tr>
+        <tr class="warn"><td class="l">B_class_wbert_Rfull_e20_F1</td><td class="l model">w2v-BERT-2.0</td><td>sqrt · e20 · lr3e-5 · <strong>F1</strong></td><td class="bad">0.276</td><td>0.708</td><td>—</td><td>head-only collapsed</td></tr>
+        <tr class="warn"><td class="l">phase0_e20_wbert_Rfull_class</td><td class="l model">w2v-BERT-2.0</td><td>sqrt · e20 · lr3e-5 · F0</td><td class="bad">0.276</td><td>0.708</td><td>151m</td><td>collapsed (seed fluke · P4.4 recovered)</td></tr>
+        <tr class="warn"><td class="l">phase0_lrhi_wbert_Rfull_class</td><td class="l model">w2v-BERT-2.0</td><td>sqrt · e10 · <strong>lr1e-4</strong> · F0</td><td class="bad">0.276</td><td>0.708</td><td>78m</td><td>LR too high</td></tr>
+      </tbody>
+    </table>
+
+    <p class="table-cap" style="margin-top:1em;">Regression cells on ROG test. Target
+    <code>sentiment_f</code> ∈ [0, 5]. Spearman ρ higher is better.</p>
+    <table>
+      <thead><tr><th class="l">cell</th><th class="l">backbone</th><th>config</th><th>ρ</th><th>loss</th><th>wall</th></tr></thead>
+      <tbody>
+        <tr><td class="l">C_regr_xlsr_PR500h_F0_seed2</td><td class="l model">xls-r-300m</td><td>PR_500h · e10 · lr3e-5 · F0 · seed=5678</td><td class="good">0.100</td><td>1.214</td><td>29m</td></tr>
+        <tr><td class="l">C_regr_xlsr_PR500h_e20_F0</td><td class="l model">xls-r-300m</td><td>PR_500h · <strong>e20</strong> · lr3e-5 · F0</td><td class="mid">0.088</td><td>1.323</td><td>56m</td></tr>
+        <tr><td class="l">B_regr_xlsr_PR200h_e20_F0</td><td class="l model">xls-r-300m</td><td>PR_200h · <strong>e20</strong> · lr3e-5 · F0</td><td class="mid">0.082</td><td>1.171</td><td>57m</td></tr>
+        <tr><td class="l">C_regr_xlsr_PR500h_F0</td><td class="l model">xls-r-300m</td><td>PR_500h · e10 · lr3e-5 · F0</td><td class="mid">0.082</td><td>1.132</td><td>29m</td></tr>
+        <tr><td class="l">C_regr_xlsr_PR200h_F0_seed2</td><td class="l model">xls-r-300m</td><td>PR_200h · e10 · lr3e-5 · F0 · seed=5678</td><td class="mid">0.060</td><td>1.117</td><td>29m</td></tr>
+        <tr><td class="l">B_regr_xlsr_PR200h_lrhi_F0</td><td class="l model">xls-r-300m</td><td>PR_200h · e10 · <strong>lr1e-4</strong> · F0</td><td class="meh">0.050</td><td>1.383</td><td>—</td></tr>
+        <tr><td class="l">A_regr_xlsr_PR200h_F0</td><td class="l model">xls-r-300m</td><td>PR_200h · e10 · lr3e-5 · F0</td><td class="meh">0.050</td><td>1.101</td><td>—</td></tr>
+        <tr><td class="l">A_regr_xlsr_Rfull_F0</td><td class="l model">xls-r-300m</td><td>R_full · e10 · lr3e-5 · F0</td><td class="meh">0.034</td><td>1.097</td><td>—</td></tr>
+        <tr><td class="l">A_regr_w2v2_PR200h_F1</td><td class="l model">wav2vec2-base</td><td>PR_200h · e10 · lr1e-5 · <strong>F1</strong></td><td class="bad">0.017</td><td>1.048</td><td>—</td></tr>
+        <tr><td class="l">A_regr_w2v2_Rfull_F1</td><td class="l model">wav2vec2-base</td><td>R_full · e10 · lr1e-5 · <strong>F1</strong></td><td class="bad">0.010</td><td>1.047</td><td>—</td></tr>
+      </tbody>
+    </table>
+    <p style="font-size:8.4pt; color:#666; margin-top:0;"><em>Top 10 of 16 completed regression cells.
+    Full: <code>misc/run_results/p43_combined/task_list_unified.csv</code>.</em></p>
+  </div>
+</details>
+
+<details style="margin-top: 1em;">
+  <summary style="font-size: 10.6pt; font-weight: 600;">Phase 4.2 (2026-11-20) — iso recipe sweep · superseded by 4.3</summary>
+  <div class="body">
+    <p class="narrative" style="margin-top:0;">
+    Three backbones × three recipes = 9 cells. R1 = <code>sqrt_inverse</code> + default LR + 10 epochs;
+    R2 = R1 but 3× LR per backbone; R3 = R1 but 20 epochs. w2v-BERT-2.0 ran at <code>bs=8 × grad_accum=4</code>
+    to fit 40 GB. All three w2v-BERT cells failed on a collator shape-mismatch — collator
+    <a href="#det-collator">patched</a> for Phase 4.3.
+    </p>
+    <table>
+      <thead><tr><th class="l">cell</th><th class="l">backbone</th><th>F1_3</th><th>wall</th><th>note</th></tr></thead>
+      <tbody>
+        <tr><td class="l">sqrt-e20_xls-r-300m</td><td class="l model">xls-r-300m</td><td class="good"><strong>0.369</strong></td><td>56m</td><td>R3 winner</td></tr>
+        <tr><td class="l">sqrt-lrhi_xls-r-300m</td><td class="l model">xls-r-300m</td><td class="mid">0.352</td><td>28m</td><td>R2 lrhi</td></tr>
+        <tr><td class="l">sqrt_xls-r-300m</td><td class="l model">xls-r-300m</td><td class="mid">0.337</td><td>30m</td><td>R1 base</td></tr>
+        <tr><td class="l">sqrt-e20_w2v2-base</td><td class="l model">wav2vec2-base</td><td class="meh">0.310</td><td>31m</td><td>R3</td></tr>
+        <tr><td class="l">sqrt_w2v2-base</td><td class="l model">wav2vec2-base</td><td class="meh">0.285</td><td>28m</td><td>R1</td></tr>
+        <tr><td class="l">sqrt-lrhi_w2v2-base</td><td class="l model">wav2vec2-base</td><td class="bad">0.282</td><td>16m</td><td>R2 lrhi</td></tr>
+        <tr class="warn"><td class="l">(all three w2v-BERT-2.0 cells)</td><td class="l model">w2v-BERT-2.0</td><td class="bad">—</td><td>1m</td><td>FAILED (collator bug)</td></tr>
+      </tbody>
+    </table>
+    <p style="font-size:8.4pt; color:#666; margin-top:0;"><em>Run:
+    <code>runs/senthunt_audio_iso_v2/</code>. Task-list snapshot:
+    <code>4_instance_models/task_list_REF-2026-11-20.json</code>.</em></p>
+  </div>
+</details>
+
+<details style="margin-top: 1em;">
+  <summary style="font-size: 10.6pt; font-weight: 600;">Phase 4.1 (2026-11-19) — iso v1 majority-collapse pilot · superseded</summary>
+  <div class="body">
+    <p class="narrative" style="margin-top:0;">
+    First audio pilot. <code>class_weighting=none</code>, 10 epochs, two backbones + a w2v-BERT attempt.
+    Both trained backbones collapsed to the 72 % neutral prior; w2v-BERT OOM'd at <code>batch_size=32</code>.
+    </p>
+    <table>
+      <thead><tr><th class="l">cell</th><th class="l">backbone</th><th>F1_3</th><th>note</th></tr></thead>
+      <tbody>
+        <tr class="warn"><td class="l">iso_v1_w2v2-base</td><td class="l model">wav2vec2-base</td><td class="bad">0.276</td><td>majority-collapse</td></tr>
+        <tr class="warn"><td class="l">iso_v1_xls-r-300m</td><td class="l model">xls-r-300m</td><td class="bad">0.292</td><td>majority-collapse</td></tr>
+        <tr class="warn"><td class="l">iso_v1_w2v-bert-2</td><td class="l model">w2v-BERT-2.0</td><td class="bad">—</td><td>OOM at bs=32</td></tr>
+      </tbody>
+    </table>
+  </div>
+</details>
+
+<details style="margin-top: 1em;" id="det-collator">
+  <summary style="font-size: 10.6pt; font-weight: 600;">Appendix — w2v-BERT-2.0 collator patch</summary>
+  <div class="body">
+    <p class="narrative" style="color:#555; margin-top: 0.5em;">
+    w2v-BERT-2.0 uses the SeamlessM4T feature extractor which emits log-Mel features of shape
+    <code>(T, 80)</code> instead of wav2vec2's raw-waveform <code>(T,)</code>. HuggingFace's base
+    <code>SequenceFeatureExtractor._pad</code> only knows how to pad 1-D arrays; the SeamlessM4T subclass
+    that should override it isn't dispatched on the installed transformers version. SSP's
+    <code>DataCollatorForInstance</code> now branches on <code>self.audio_key == "input_features"</code>
+    and pads the 2-D arrays manually; zero-frame rows (sub-25 ms clips where the extractor returns an
+    empty slice) get a single all-zero frame with <code>attention_mask[0] = 1</code> so the masked-mean
+    pool doesn't divide by zero. Patch is in
+    <code>slavic-speech-pipeline/4_instance_models/utils_instance_train.py</code> at
+    <code>DataCollatorForInstance.__call__</code>.
+    </p>
+  </div>
+</details>
+
+<footer>
+Code: <code>slavic-speech-pipeline/4_instance_models/{43_run_task_list.py, utils_instance_train.py}</code>.
+Task lists: <code>task_list.json</code> (live) and <code>task_list_REF-{2026-11-09, 2026-11-20, 2026-11-21, 2026-11-22}.json</code> (snapshots).
+Subset prep: <code>1_data_prep/11c_prep_subset_parlaspeech.py</code>.
+Analyzers: <code>4_instance_models/{44_pack_task_list.py, 45_analyze_task_list.py}</code>.
+Run archives: <code>misc/run_results/{2026-11-21_143634_task_list, 2026-11-22_011427_task_list, p43_combined}/</code>.
+</footer>
 
 </body>
 </html>

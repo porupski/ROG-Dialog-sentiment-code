@@ -15,7 +15,8 @@
   <a href="3_open_router_probing_audio.html">3 · OR audio</a> <span class="sep">·</span>
   <a href="4_local_text_probing_finetuning.html">4 · local text</a> <span class="sep">·</span>
   <a href="5_local_audio_probing_finetuning.html">5 · local audio</a> <span class="sep">·</span>
-  <a href="6_sentiment_signal_in_duration.html">6 · duration</a>
+  <a href="6_sentiment_signal_in_duration.html">6 · duration</a> <span class="sep">·</span>
+  <a href="7_asr_chirp3.html">7 · ASR</a>
 </nav>
 
 <h1>OpenRouter — text probing
@@ -23,6 +24,8 @@
   OpenRouter API. Every table below is one knob flipped; each green box reads whether the knob helped
   pull the signal out. Fixed 170-instance balanced subset of ROG-Dialog v2.</span>
 </h1>
+
+<h2>Q1 — Can cheap closed-weight LLMs find the signal? <span class="sub">knob: <code>model</code> × <code>shot</code> · 170-subset</span></h2>
 
 <p class="finding">
 Phase 1 — <strong>Gemini Flash</strong> and <strong>Claude Haiku</strong>, zero-shot and 18-exemplar
@@ -108,8 +111,9 @@ user     : Utterance: {target_text}</pre>
   </div>
 </details>
 
-<h2>Progress</h2>
-<span class="entry-date">2026-11-17</span>
+<hr>
+
+<h2>Q2 — Do bigger LLMs (OpenAI frontier) find more signal? <span class="sub">knob: <code>model</code> · 170-subset</span></h2>
 
 <p class="finding">
 Phase 2 — give the probe more axes: <strong>bigger models</strong> (do the frontier OpenAI slugs
@@ -162,7 +166,9 @@ Full numbers: <code>runs/batch_FULL_20261117_104225/batch_results.csv</code>.</e
 <strong>Flash still leads</strong>. Skip and move on.
 </div>
 
-<h3>Context (3-turn window) — does natural dialogue flow around each target help?</h3>
+<hr>
+
+<h2>Q3 — Does a 3-turn context window help? <span class="sub">knob: context mode · 170-subset</span></h2>
 
 <p class="table-cap">Isolated utterance vs 3-turn window (previous · target · next), same 170 targets.</p>
 
@@ -200,7 +206,9 @@ We switched to a word-count-threshold accumulator: pull utterances per side unti
 Code: <code>scripts/2_probe_text/03_run_openrouter_text_context.py --context-words W</code>.
 </p>
 
-<h3>Context W sweep (170-subset) — where the signal first showed a plateau</h3>
+<hr>
+
+<h2>Q4 — Where does the context W-sweep peak? <span class="sub">knob: <code>W</code> · 170-subset, directional only</span></h2>
 
 <p class="finding">
 First pass on a class-balanced 170-instance subset. Established that context helps; the <strong>full-ROG rerun
@@ -229,18 +237,14 @@ turn-taking. Full numbers: <code>docs/ref_results/text_context/CTX_W{0,10,20,30,
 
 <details>
   <summary style="font-size: 10.6pt; font-weight: 600;">
-    170-subset context envelopes (words + WPS) — outdated, see full-ROG envelopes below
+    170-subset context envelope (words) — outdated, see full-ROG envelope below
   </summary>
   <div class="body">
-    <p style="margin: 0 0 1.5mm 0;">Earlier small-n (170/5 ≈ 34 per bin) 3-D surfaces. Shape was noisy; the full-ROG envelopes
-    below replace these with ~445/bin.</p>
+    <p style="margin: 0 0 1.5mm 0;">Earlier small-n (170/5 ≈ 34 per bin) 3-D surface. Shape was noisy; the full-ROG envelope
+    below replaces this with ~445/bin.</p>
     <img class="figure small" src="img/ctx_envelope_flash_words.png"
          alt="Flash 0shot 3-cls F1 across context W × target word count (170-subset)">
     <figcaption>Flash 0shot 3-cls · 170-subset · x=context W · y=target word count · z=F1_3. Baseline iso = 0.561.</figcaption>
-
-    <img class="figure small" src="img/ctx_envelope_flash_wps.png"
-         alt="Flash 0shot 3-cls F1 across context W × target WPS (170-subset)">
-    <figcaption>Flash 0shot 3-cls · 170-subset · x=context W · y=target WPS (words/s, clipped at 10) · z=F1_3. Baseline iso = 0.580.</figcaption>
   </div>
 </details>
 
@@ -261,8 +265,9 @@ rerun scripts: <code>scripts/2_probe_text/02_run_openrouter_text.py</code>,
 analyzer: <code>scripts/analyze_probe.py</code>.
 </footer>
 
-<h2>Progress — full ROG test (natural distribution)</h2>
-<span class="entry-date">2026-11-19</span>
+<hr>
+
+<h2>Q5 — W-sweep on the full ROG (n=2233, natural distribution) <span class="sub">knob: <code>W</code> · FULLROG</span></h2>
 
 <p class="finding">
 Full ROG test (n=2233), Flash 0shot, both schemes swept across W ∈ {iso, 10, 20, 30, 40}.
@@ -303,7 +308,11 @@ sharpens the ordinal order of predictions more than their label choice.
 <code>R_full × parlasent</code> iso = 0.469).
 </p>
 
-<p class="table-cap">Prompt sensitivity — 3-cls-native vs 6-cls collapsed to 3-cls.</p>
+<hr>
+
+<h2>Q6 — Does 6-cls-collapsed-to-3-cls match 3-cls-native? <span class="sub">knob: prompt scheme · FULLROG</span></h2>
+
+<p class="table-cap">3-cls-native vs 6-cls collapsed to 3-cls, same 2233 instances per row.</p>
 
 <table>
   <thead>
@@ -326,33 +335,23 @@ Collapse mapping: {predNeg, mixNeg} → negative; {neuNeg, neuPos} → neutral; 
 superset of 3-cls on this model.
 </p>
 
-<p class="table-cap">Context envelopes — F1 vs (W, target feature) on full-ROG (n=2233, ~445/bin).</p>
+<p class="table-cap">Context envelopes — F1 vs (W, target word count) on full-ROG (n=2233, ~445/bin).</p>
 <p class="narrative">
-Four 3-D surfaces: 3-cls and 6-cls, each over target word count and target WPS. Left column is 3-cls, right column is 6-cls; top row is word count, bottom is WPS.
+Two 3-D surfaces: 3-cls on the left, 6-cls on the right, both over target word count.
 Transparent gray plane is iso F1 averaged across bins; stems pierce above (green) where context helped and below (red) where it hurt.
 Duration axis skipped — words already covers absolute length for text; duration is the audio-side lever (Report 5, Report 6).
 </p>
 
 <div class="fig-pair">
   <figure>
-    <img class="figure" src="img/ctx_envelope_flash_words_FULLROG.png"
+    <img class="figure" src="img/ctx_envelope_flash_words_FULLROG_v2.png"
          alt="Flash 0shot 3-cls F1 (FULLROG n=2233) across context W × target word count">
     <figcaption>3-cls · words · iso mean = 0.528.</figcaption>
   </figure>
   <figure>
-    <img class="figure" src="img/ctx_envelope_flash_words_6cls_FULLROG.png"
+    <img class="figure" src="img/ctx_envelope_flash_words_6cls_FULLROG_v2.png"
          alt="Flash 0shot 6-cls F1 (FULLROG n=2233) across context W × target word count">
     <figcaption>6-cls · words · iso mean = 0.277.</figcaption>
-  </figure>
-  <figure>
-    <img class="figure" src="img/ctx_envelope_flash_wps_FULLROG.png"
-         alt="Flash 0shot 3-cls F1 (FULLROG n=2233) across context W × target WPS">
-    <figcaption>3-cls · WPS · iso mean = 0.533.</figcaption>
-  </figure>
-  <figure>
-    <img class="figure" src="img/ctx_envelope_flash_wps_6cls_FULLROG.png"
-         alt="Flash 0shot 6-cls F1 (FULLROG n=2233) across context W × target WPS">
-    <figcaption>6-cls · WPS · iso mean = 0.277.</figcaption>
   </figure>
 </div>
 
@@ -362,23 +361,20 @@ ceiling. On that slice Flash disagrees with the curator less often than annotato
 </p>
 
 <p class="narrative">
-<strong>Where context pays most.</strong> On <em>both</em> schemes the biggest lift is at the short-target and slow-speech bins:
+<strong>Where context pays most.</strong> On both schemes the biggest lift is at short-target bins:
 3-cls words 1-bin iso 0.311 → W=40 0.432 (<strong>+0.12 F1_3</strong>);
-3-cls WPS low-WPS bin iso 0.414 → W=40 0.541 (<strong>+0.13 F1_3</strong>);
-6-cls words 1-bin iso 0.147 → W=30 0.246 (<strong>+0.10 F1_6</strong>);
-6-cls WPS low-WPS iso 0.199 → W=20 0.307 (<strong>+0.11 F1_6</strong>).
+6-cls words 1-bin iso 0.147 → W=30 0.246 (<strong>+0.10 F1_6</strong>).
 Short utterances really do need context; long ones already carry their own signal.
 </p>
 
 <p class="narrative">
-<strong>3-cls and 6-cls differ on context saturation.</strong> 3-cls keeps climbing: WPS peak is at W=40 (0.656 mid-WPS bin) and the whole-eval F1 is still rising past W=30.
-6-cls plateaus at W=10: WPS peak is 0.369 at W=10 mid-WPS, words peak 0.386 at W=30 — the surface is essentially flat across W.
+<strong>3-cls and 6-cls differ on context saturation.</strong> 3-cls keeps climbing: whole-eval F1 is still rising past W=30.
+6-cls plateaus at W=10: words peak 0.386 at W=30 — the surface is essentially flat across W.
 </p>
 
-<p class="narrative" style="color:#888;"><strong>Plot caveats.</strong>
+<p class="narrative" style="color:#888;"><strong>Plot caveat.</strong>
 The 3-cls words plot has a degenerate quantile bin at (1 &lt; words &lt; 2) — word counts are integers and 1-word utterances are ~46 % of ROG, so the top-end quantile edges collapse.
-The 6-cls plots and the local-finetune plot (Report 4) use manual word-count edges {1, 2, 4, 6, 16} instead, which avoids the collapse.
-Z-axis scale is <em>not</em> matched across the four plots (words vs WPS have different F1 ranges) — a figure-pair rewrite is queued (<code>scripts/6_sent_duration/render_ctx_envelopes_fullrog.py</code>).</p>
+The 6-cls plot and the local-finetune plot (Report 4) use manual word-count edges {1, 2, 4, 6, 16} instead, which avoids the collapse.</p>
 
 <div class="init-concl">
 <strong>INITIAL CONCLUSION (FULLROG, both schemes).</strong>
@@ -424,6 +420,41 @@ user     : Conversation:
     </p>
   </div>
 </details>
+
+<h2>Q7 — What does ASR text cost Flash at the peak config? <span class="sub">gold vs Chirp3-ASR · W=40 · FULLROG</span></h2>
+
+<p class="finding">
+Full-ROG rerun with Chirp3-ASR transcripts (WER_norm = 0.418) instead of gold text.
+<strong>3-cls F1 drops −0.054 (−8.7 %) and 6-cls drops only −0.011 (−3.3 %).</strong> Flash at W=40 is
+remarkably robust — ASR noise barely closes the gap to the local fine-tune ceiling.
+</p>
+
+<p class="table-cap">Flash 0shot W=40: gold text vs Chirp3-ASR text, same 2233 targets.</p>
+
+<table>
+  <thead>
+    <tr><th class="l">config</th><th>3-cls F1</th><th>6-cls F1</th><th>3-cls ρ</th><th>6-cls ρ</th><th>3-cls acc</th><th>cost</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="l">Flash W=40, <strong>gold</strong> text</td><td class="win">0.621</td><td class="good">0.329</td><td class="good">0.470</td><td class="win">0.566</td><td>0.778</td><td>$5.44</td></tr>
+    <tr><td class="l">Flash W=40, <strong>ASR</strong> text</td><td class="good">0.567</td><td class="good">0.318</td><td class="mid">0.397</td><td class="win">0.540</td><td>0.760</td><td>$5.32</td></tr>
+    <tr class="warn"><td class="l"><em>Δ (ASR − gold)</em></td><td class="meh"><em>−0.054</em></td><td class="mid"><em>−0.011</em></td><td class="meh"><em>−0.073</em></td><td class="mid"><em>−0.026</em></td><td class="mid"><em>−0.018</em></td><td>—</td></tr>
+    <tr class="baseline"><td class="l">full-ROG majority-class</td><td>0.278</td><td>0.125</td><td>0.000</td><td>0.000</td><td>0.718</td><td>—</td></tr>
+    <tr class="ceiling"><td class="l">IAA ceiling (FULLROG)</td><td>0.708</td><td>0.625</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>ASR run: <code>runs/from_remote/Full_ROG_dia-v2_OR_test/batch_FULLROG_ASR_CTXW40_20261124_142341/</code>.
+n=2233 (3-cls); n=2232 parsed of 2233 (6-cls). <strong>Both context sides are also ASR text</strong> in the ASR run —
+all W=40 flanking utterances come from the Chirp3 transcript. Cost: $2.01 (3-cls) + $3.31 (6-cls) = $5.32.
+See Report 7 (ASR chapter) for the full delta analysis including local fine-tune comparisons.</em></p>
+
+<div class="init-concl">
+<strong>Flash at W=40 is robust to real ASR noise.</strong> 3-cls F1_3 = 0.567 on Chirp3-ASR text vs 0.621 on gold
+(-0.054, −8.7 %). The 6-cls drop is negligible (−0.011): 6-cls ρ 0.566 → 0.540. The W=40 context window, even when
+drawn from ASR text, provides enough discourse signal to anchor the prediction. LLM lexical robustness absorbs what
+WER_norm = 0.418 throws at it. <strong>Production estimate: Flash W=40 on Chirp3-ASR text delivers F1_3 ≈ 0.57 on
+ROG-Dialog — 0.29 F1 above the majority baseline at zero extra training cost.</strong>
+</div>
 
 <section class="bib">
   <h2>References</h2>

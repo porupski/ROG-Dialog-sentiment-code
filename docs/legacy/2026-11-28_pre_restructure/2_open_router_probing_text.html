@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>2 · OpenRouter — text probing</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<nav class="report-nav">
+  <span class="brand">Sentiment Search</span>
+  <a href="index.html">index</a> <span class="sep">·</span>
+  <a href="1_rog_dia_v2_data_overview.html">1 · data overview</a> <span class="sep">·</span>
+  <span class="current">2 · OR text</span> <span class="sep">·</span>
+  <a href="3_open_router_probing_audio.html">3 · OR audio</a> <span class="sep">·</span>
+  <a href="4_local_text_probing_finetuning.html">4 · local text</a> <span class="sep">·</span>
+  <a href="5_local_audio_probing_finetuning.html">5 · local audio</a> <span class="sep">·</span>
+  <a href="6_sentiment_signal_in_duration.html">6 · duration</a> <span class="sep">·</span>
+  <a href="7_asr_chirp3.html">7 · ASR</a>
+</nav>
+
+<h1>OpenRouter — text probing
+  <span class="sub">Hunting the Slovenian spoken-dialogue <strong>sentiment signal</strong> through the
+  OpenRouter API. Every table below is one knob flipped; each green box reads whether the knob helped
+  pull the signal out. Fixed 170-instance balanced subset of ROG-Dialog v2.</span>
+</h1>
+
+<h2>Q1 — Can cheap closed-weight LLMs find the signal? <span class="sub">knob: <code>model</code> × <code>shot</code> · 170-subset</span></h2>
+
+<p class="finding">
+Phase 1 — <strong>Gemini Flash</strong> and <strong>Claude Haiku</strong>, zero-shot and 18-exemplar
+few-shot, 3-class and 6-class. Fast, cheap, and tells us where the signal is reachable through a
+closed-weight API before we touch local fine-tuning.
+</p>
+
+<table>
+  <thead>
+    <tr><th class="l">model</th><th>shot</th><th>3-cls F1</th><th>6-cls F1</th><th>3-cls ρ</th><th>6-cls ρ</th></tr>
+  </thead>
+  <tbody>
+    <tr class="baseline"><td class="l">random (uniform)</td><td>baseline</td><td>0.350</td><td>0.183</td><td>+0.101</td><td>−0.044</td></tr>
+    <tr class="baseline"><td class="l">majority-class</td><td>baseline</td><td>0.170</td><td>0.049</td><td>0.000</td><td>0.000</td></tr>
+    <tr class="baseline"><td class="l">ParlaSent zero-shot (stock)</td><td>baseline</td><td>0.384</td><td>0.215</td><td>+0.298</td><td>+0.410</td></tr>
+    <tr><td class="l model">Gemini Flash 3.8</td><td>few-shot</td><td class="win">0.607</td><td class="win">0.411</td><td class="good">0.503</td><td class="good">0.568</td></tr>
+    <tr><td class="l model">Gemini Flash 3.8</td><td>0-shot</td><td class="good">0.592</td><td class="mid">0.349</td><td class="mid">0.481</td><td class="good">0.596</td></tr>
+    <tr><td class="l model">Claude Haiku 4.5</td><td>few-shot</td><td class="good">0.534</td><td class="mid">0.337</td><td class="mid">0.420</td><td class="mid">0.448</td></tr>
+    <tr><td class="l model">Claude Haiku 4.5</td><td>0-shot</td><td class="mid">0.467</td><td class="meh">0.213</td><td class="meh">0.334</td><td class="meh">0.341</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>Baselines on the same 170-instance eval set.
+Subset is class-balanced by construction (29 per 6-class), so <strong>majority-class is the weakest
+baseline here</strong> and <strong>random uniform is the honest floor</strong>. <strong>ParlaSent zero-shot</strong>
+is the stock <code>classla/xlm-r-parlasent</code> head applied to ROG transcripts with no fine-tune —
+it barely beats random on this balanced subset, i.e. parliamentary-trained sentiment transfers weakly to
+dialogue when all classes are equally represented. Flash few-shot beats ParlaSent 0shot by +0.22 F1_3.
+Full numbers: <code>runs/baselines/baselines_subset170.md</code>.</em></p>
+
+<div class="init-concl">
+<strong>INITIAL CONCLUSION:</strong> Yes. Flash few-shot catches the signal cleanly at
+<strong>F1_3 = 0.607</strong> — <strong>+0.22</strong> over the stock parliamentary head. Few-shot helps
+both models. <strong>Flash &gt; Haiku</strong> on every scheme; Haiku is ~13× cheaper for ~−0.07 F1.
+</div>
+
+<details>
+  <summary>Caveats + extras</summary>
+  <div class="body">
+    <ul>
+      <li>Flash &gt; Haiku cleanly on every scheme, both shot modes.</li>
+      <li>Few-shot gain: Flash +0.015 (3-cls) / +0.062 (6-cls); Haiku +0.067 / +0.124.</li>
+      <li>Total API cost for all 8 configs × 170 instances: ~$0.68 (list).</li>
+      <li>Early collapse of Flash-fshot-3cls (F1 0.21) was fixed by raising <code>max_tokens</code> 50 → 500 so the model's mandatory reasoning had room.</li>
+    </ul>
+  </div>
+</details>
+
+<details>
+  <summary>Prompt (verbatim) — recreate this run</summary>
+  <div class="body">
+<p style="margin:0 0 2mm 0">Same prompt for both models; only the label list changes between <code>6cls</code> and <code>3cls</code>.
+Few-shot prepends <strong>18 fixed exemplars</strong> (3 per 6-class, drawn from train, speaker-disjoint from eval)
+as alternating <code>user</code>/<code>assistant</code> turns; 3-class runs relabel the same exemplars to the collapsed label.
+Request body includes <code>"usage":{"include":true}</code> so OpenRouter returns populated cost.
+Source: <code>scripts/2_probe_text/02_run_openrouter_text.py</code>.</p>
+
+<p style="margin:3mm 0 1mm 0"><strong>System message (6-class)</strong></p>
+<pre style="font-size:8.6pt; background:#f6f6f6; padding:2mm; border:1px solid #ddd; white-space:pre-wrap">You classify Slovenian spoken-dialogue utterances by sentiment.
+Choose exactly one label from this list:
+- predominantlyNegative
+- mixedNegative
+- neutralNegative
+- neutralPositive
+- mixedPositive
+- predominantlyPositive
+
+Reply with only the label. No explanation.</pre>
+
+<p style="margin:3mm 0 1mm 0"><strong>System message (3-class)</strong> — same wording, label list becomes
+<code>- negative / - neutral / - positive</code>.</p>
+
+<p style="margin:3mm 0 1mm 0"><strong>User turn (target and each few-shot exemplar)</strong></p>
+<pre style="font-size:8.6pt; background:#f6f6f6; padding:2mm; border:1px solid #ddd; white-space:pre-wrap">Utterance: {text}</pre>
+
+<p style="margin:3mm 0 1mm 0"><strong>Few-shot layout</strong></p>
+<pre style="font-size:8.6pt; background:#f6f6f6; padding:2mm; border:1px solid #ddd; white-space:pre-wrap">system   : &lt;system prompt&gt;
+user     : Utterance: {exemplar_1_text}
+assistant: {exemplar_1_label}
+user     : Utterance: {exemplar_2_text}
+assistant: {exemplar_2_label}
+...  (18 exemplars total in 6-cls; the same texts, collapsed labels in 3-cls)
+user     : Utterance: {target_text}</pre>
+  </div>
+</details>
+
+<hr>
+
+<h2>Q2 — Do bigger LLMs (OpenAI frontier) find more signal? <span class="sub">knob: <code>model</code> · 170-subset</span></h2>
+
+<p class="finding">
+Phase 2 — give the probe more axes: <strong>bigger models</strong> (do the frontier OpenAI slugs
+find more signal than Flash?) and <strong>conversational context</strong> (does showing neighbours
+around each target help?). Two knobs, back-to-back.
+</p>
+
+<details>
+  <summary style="font-size: 10.6pt; font-weight: 600;">
+    <strong>Bigger OpenAI — no, GPT didn't beat Flash.</strong> Tap for the receipts.
+  </summary>
+  <div class="body">
+    <p class="narrative" style="margin-top:0;"><strong>Why GPT at all?</strong> Mochtak, Rupnik and Ljubešić
+    (ParlaSent, 2024 [<a href="#bib-parlasent">1</a>]) benchmark their XLM-R-parlasent model against GPT-3.5
+    in zero-shot sentiment identification on parliamentary text — GPT is the generic LLM frontier reference in
+    that paper. We re-ran the same frontier-vs-fine-tune question on dialogue with the current OpenAI tier
+    (GPT-4o, GPT-5, GPT-5.6-luna) and the current cheap tier (Flash, Haiku) side by side, same prompts.</p>
+    <p class="narrative"><strong>Short answer:</strong> on ROG dialogue, Flash fshot 3-cls = <strong>0.607</strong>
+    still holds the crown. GPT-5 fshot sits ~−0.03 lower at ~2× Flash's cost; its 6-cls fshot parse rate drops to
+    0.77 as reasoning exhausts the token budget before a clean label. Cheap Luna 0-shot matches GPT-5 0-shot at
+    ~1/25 the cost. <strong>The cost-efficient tier is where the signal lives, not the frontier.</strong></p>
+
+<table>
+  <thead>
+    <tr><th class="l">model</th><th>shot</th><th>3-cls F1</th><th>6-cls F1</th><th>3-cls ρ</th><th>6-cls ρ</th><th>parse</th><th>cost</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="l model">Gemini Flash 3.8 <span style="color:#888">(prev)</span></td><td>few-shot</td><td class="win">0.607</td><td class="win">0.411</td><td class="good">0.503</td><td class="good">0.568</td><td>1.00</td><td>$0.33</td></tr>
+    <tr><td class="l model">Claude Haiku 4.5 <span style="color:#888">(prev)</span></td><td>few-shot</td><td class="good">0.534</td><td class="mid">0.337</td><td class="mid">0.420</td><td class="mid">0.448</td><td>1.00</td><td>$0.03</td></tr>
+    <tr><td class="l model">GPT-5</td><td>few-shot</td><td class="good">0.579</td><td class="mid">0.375</td><td class="mid">0.466</td><td class="good">0.595</td><td class="meh">0.77<sup>*</sup></td><td>$0.41</td></tr>
+    <tr><td class="l model">GPT-5</td><td>0-shot</td><td class="good">0.552</td><td class="mid">0.344</td><td class="mid">0.451</td><td class="good">0.530</td><td>0.91</td><td>$0.31</td></tr>
+    <tr><td class="l model">GPT-4o</td><td>few-shot</td><td class="good">0.551</td><td class="mid">0.377</td><td class="mid">0.436</td><td class="good">0.529</td><td>1.00</td><td>$0.23</td></tr>
+    <tr><td class="l model">GPT-4o</td><td>0-shot</td><td class="good">0.531</td><td class="meh">0.292</td><td class="mid">0.451</td><td class="good">0.522</td><td>1.00</td><td>$0.03</td></tr>
+    <tr><td class="l model">GPT-5.6-luna</td><td>0-shot</td><td class="good">0.552</td><td class="mid">0.342</td><td class="mid">0.495</td><td class="good">0.571</td><td>1.00</td><td>$0.01</td></tr>
+    <tr><td class="l model">GPT-5.6-luna</td><td>few-shot</td><td class="good">0.526</td><td class="mid">0.322</td><td class="mid">0.424</td><td class="mid">0.465</td><td>1.00</td><td>$0.02</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>Same 170-instance subset, same prompts, same parse rules.
+<sup>*</sup> GPT-5 fshot 6-cls drops to <strong>77% parse rate</strong> — reasoning exhausts the 500-token
+budget before emitting a clean label on long few-shot prefixes. <strong>Flash fshot 3-cls (0.607) still
+holds the single-utterance crown.</strong> GPT-5 fshot 3-cls = 0.579 is within 0.03 of Haiku fshot and
+~2× the cost of Flash. <strong>Luna 0-shot 3-cls (0.552) matches GPT-5 0-shot within noise at ~1/25 the
+cost</strong> — the cheap current-gen tier is where the signal lives.
+Full numbers: <code>runs/batch_FULL_20261117_104225/batch_results.csv</code>.</em></p>
+  </div>
+</details>
+
+<div class="init-concl neg">
+<strong>INITIAL CONCLUSION:</strong> No. Bigger ceiling models don't find more signal here —
+<strong>Flash still leads</strong>. Skip and move on.
+</div>
+
+<hr>
+
+<h2>Q3 — Does a 3-turn context window help? <span class="sub">knob: context mode · 170-subset</span></h2>
+
+<p class="table-cap">Isolated utterance vs 3-turn window (previous · target · next), same 170 targets.</p>
+
+<table>
+  <thead>
+    <tr><th class="l">model</th><th>context</th><th>shot</th><th>3-cls F1</th><th>6-cls F1</th><th>3-cls ρ</th><th>6-cls ρ</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="l model">Gemini Flash 3.8</td><td>iso (single-utt)</td><td>0shot</td><td class="good">0.592</td><td class="mid">0.349</td><td class="mid">0.481</td><td class="good">0.596</td></tr>
+    <tr><td class="l model">Gemini Flash 3.8</td><td>ctx3 (prev · target · next)</td><td>0shot</td><td class="win">0.639</td><td class="mid">0.380</td><td class="good">0.603</td><td class="win">0.702</td></tr>
+    <tr><td class="l model">Claude Haiku 4.5</td><td>iso (single-utt)</td><td>0shot</td><td class="mid">0.467</td><td class="meh">0.213</td><td class="meh">0.334</td><td class="meh">0.341</td></tr>
+    <tr><td class="l model">Claude Haiku 4.5</td><td>ctx3 (prev · target · next)</td><td>0shot</td><td class="good">0.515</td><td class="meh">0.235</td><td class="mid">0.434</td><td class="good">0.534</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>Iso and ctx3 rows share the exact same 170 target instances — only the prompt changes. Context window = previous + target + next utterance
+from the same conversation, joined on <code>file_id</code>+<code>start_t</code>. Target is marked <code>[TARGET]</code> at end-of-line; speakers collapsed to
+<code>SPK1</code>/<code>SPK2</code>. All 170 targets have both neighbours present (zero boundary pads).
+Caveat: 75 of 170 windows (44 %) are single-speaker (one talker's utterance split into three) — the lift holds on mixed-speaker and single-speaker subsets both.
+Full numbers: <code>runs/batch_CTX_20261117_124601/batch_results.csv</code>.</em></p>
+
+<p class="narrative">
+<strong>Context helps, model-agnostic.</strong> Both Flash and Haiku gain exactly +0.048 F1_3 (0shot, 3-cls) when the single-utterance prompt is swapped for the 3-turn window.
+<strong>Flash ctx3 0shot (0.639) beats Flash iso few-shot (0.607)</strong> — context takes the single-shot crown from few-shot, and closes about a third of the gap
+to the IAA ceiling of 0.699.
+</p>
+
+<div class="init-concl">
+<strong>INITIAL CONCLUSION:</strong> Yes. Context lifts both models by a matched +0.048 F1_3 at 0shot; Flash ctx3 0shot takes the crown from Flash iso fshot. Keep digging — a wider window may help more.
+</div>
+
+<p class="narrative">
+<strong>Refining the context builder.</strong> The 3-turn neighbours above were ~1 s each (2–3 words) — not real conversational structure.
+We switched to a word-count-threshold accumulator: pull utterances per side until cumulative word count ≥ W, sweep W as a third axis
+(10 · 20 · 30 · 50 words) to find a peak or plateau — the same shape as the duration envelope in Report 6.
+Code: <code>scripts/2_probe_text/03_run_openrouter_text_context.py --context-words W</code>.
+</p>
+
+<hr>
+
+<h2>Q4 — Where does the context W-sweep peak? <span class="sub">knob: <code>W</code> · 170-subset, directional only</span></h2>
+
+<p class="finding">
+First pass on a class-balanced 170-instance subset. Established that context helps; the <strong>full-ROG rerun
+below supersedes these numbers</strong>. Kept here for the W=50 datapoint (not re-run on FULLROG) and the Haiku
+cross-check. <strong>Read for the shape, not the absolute F1.</strong>
+</p>
+
+<table>
+  <thead>
+    <tr><th>W</th><th>Flash 3-cls F1</th><th>Haiku 3-cls F1</th><th>Flash 6-cls F1</th><th>Haiku 6-cls F1</th><th>Flash 6-cls ρ</th><th>Haiku 6-cls ρ</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>iso (no ctx)</td><td>0.592</td><td>0.467</td><td>0.349</td><td>0.213</td><td>0.596</td><td>0.341</td></tr>
+    <tr><td>W=0 (±1 utt)</td><td>0.639</td><td>0.515</td><td>0.380</td><td>0.235</td><td>0.702</td><td>0.534</td></tr>
+    <tr><td>W=10</td><td>0.674</td><td>0.541</td><td>0.372</td><td>0.304</td><td>0.717</td><td>0.639</td></tr>
+    <tr class="warn"><td><strong>W=20</strong></td><td class="win"><strong>0.685</strong></td><td>0.569</td><td>0.366</td><td>0.335</td><td>0.708</td><td>0.616</td></tr>
+    <tr class="warn"><td><strong>W=30</strong></td><td>0.661</td><td class="good"><strong>0.571</strong></td><td class="win"><strong>0.394</strong></td><td class="win"><strong>0.368</strong></td><td class="win"><strong>0.759</strong></td><td class="win"><strong>0.644</strong></td></tr>
+    <tr><td>W=50</td><td>0.670</td><td>0.562</td><td>0.392</td><td>0.362</td><td>0.743</td><td>0.624</td></tr>
+    <tr class="ceiling"><td>IAA ceiling</td><td>0.699</td><td>—</td><td>0.625</td><td>—</td><td>—</td><td>—</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>All rows 0shot, same 170-instance subset, same prompts. W is the per-side word-count threshold; each side accumulates
+neighbour utterances in chronological order until cumulative word count crosses W. W=0 preserves the legacy ±1-utterance behaviour.
+<strong>Single-speaker windows drop 75 → 26 → 3 → 0 as W goes 0 → 10 → 20 → 30</strong>, so by W=20 almost every window contains real
+turn-taking. Full numbers: <code>docs/ref_results/text_context/CTX_W{0,10,20,30,50}_...csv</code>.</em></p>
+
+<details>
+  <summary style="font-size: 10.6pt; font-weight: 600;">
+    170-subset context envelope (words) — outdated, see full-ROG envelope below
+  </summary>
+  <div class="body">
+    <p style="margin: 0 0 1.5mm 0;">Earlier small-n (170/5 ≈ 34 per bin) 3-D surface. Shape was noisy; the full-ROG envelope
+    below replaces this with ~445/bin.</p>
+    <img class="figure small" src="img/ctx_envelope_flash_words.png"
+         alt="Flash 0shot 3-cls F1 across context W × target word count (170-subset)">
+    <figcaption>Flash 0shot 3-cls · 170-subset · x=context W · y=target word count · z=F1_3. Baseline iso = 0.561.</figcaption>
+  </div>
+</details>
+
+<div class="init-concl">
+<strong>170-subset readout:</strong> context helps on both models. W=20 was the 3-cls peak at Flash 0.685, W=30 the
+6-cls peak — but the W=50 plateau call was premature, as the full-ROG rerun shows (<strong>W=40 still rising on 3-cls
+F1 at n=2233</strong>). Treat these as directional.
+</div>
+
+<footer>
+170-subset batches: <code>runs/batch_FULL_20261111_115520/</code> ·
+<code>runs/batch_FULL_20261117_104225/</code> ·
+<code>runs/batch_CTX_20261117_124601/</code> (W=0) ·
+<code>runs/batch_CTXW{10,20,30,50}_20261117_*/</code> · lean per-batch result files:
+<code>docs/ref_results/text_{single_utterance,context}/</code> (gitignored) ·
+rerun scripts: <code>scripts/2_probe_text/02_run_openrouter_text.py</code>,
+<code>scripts/2_probe_text/03_run_openrouter_text_context.py</code> ·
+analyzer: <code>scripts/analyze_probe.py</code>.
+</footer>
+
+<hr>
+
+<h2>Q5 — W-sweep on the full ROG (n=2233, natural distribution) <span class="sub">knob: <code>W</code> · FULLROG</span></h2>
+
+<p class="finding">
+Full ROG test (n=2233), Flash 0shot, both schemes swept across W ∈ {iso, 10, 20, 30, 40}.
+<strong>3-cls peak W=40, F1_3 = 0.621</strong> (+0.075 vs iso). <strong>6-cls peak W=30, F1_6 = 0.331</strong> (+0.050 vs iso).
+3-cls keeps climbing with more context; 6-cls plateaus at W=10. 3-cls-native is not scheme-invariant — asking Flash
+directly for three categories beats asking for six and collapsing, and the gap widens with context.
+</p>
+
+<p class="table-cap">W-sweep whole-eval metrics.</p>
+
+<table>
+  <thead>
+    <tr><th class="l">config</th><th>n</th><th>3-cls F1</th><th>6-cls F1</th><th>3-cls ρ</th><th>6-cls ρ</th><th>acc (3-cls)</th><th>Δ F1_3 vs iso</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="l">Flash 0shot iso</td><td>2233</td><td>0.546</td><td class="meh">0.281</td><td>0.353</td><td>0.303</td><td>0.741</td><td>—</td></tr>
+    <tr><td class="l">Flash 0shot W=10</td><td>2233</td><td class="good">0.603</td><td class="good">0.326</td><td>0.447</td><td class="good">0.544</td><td>0.769</td><td class="good">+0.057</td></tr>
+    <tr><td class="l">Flash 0shot W=20</td><td>2233</td><td class="good">0.616</td><td class="good">0.328</td><td>0.464</td><td class="good">0.549</td><td>0.775</td><td class="good">+0.070</td></tr>
+    <tr><td class="l">Flash 0shot W=30</td><td>2233</td><td class="good">0.608</td><td class="win"><strong>0.331</strong></td><td>0.449</td><td class="good">0.562</td><td>0.773</td><td class="good">+0.062</td></tr>
+    <tr class="warn"><td class="l">Flash 0shot W=40</td><td>2233</td><td class="win"><strong>0.621</strong></td><td class="good">0.329</td><td class="good"><strong>0.470</strong></td><td class="win"><strong>0.566</strong></td><td>0.778</td><td class="win"><strong>+0.075</strong></td></tr>
+    <tr class="baseline"><td class="l">full-ROG majority-class</td><td>2233</td><td>0.278</td><td>0.125</td><td>0.000</td><td>0.000</td><td>0.718</td><td>—</td></tr>
+    <tr class="ceiling"><td class="l">(reference) IAA ceiling (170-subset)</td><td>170</td><td>0.699</td><td>0.625</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>Same 2233 instances per row (every row shares the exact FULLROG eval set); only the prompt changes. Δ F1_3 is vs the iso row.
+No majority collapse at any W (acc 0.78 at W=40 vs majority 0.72; F1_3 is more than double majority).
+Runs: <code>runs/from_remote/Full_ROG_dia-v2_OR_test/batch_FULLROG_{,CTXW10,CTXW20,CTXW30,CTXW40}{,_6cls}_*</code>.</em></p>
+
+<p class="narrative">
+<strong>Both schemes gain from context, but shape differs.</strong> 3-cls F1 climbs iso 0.546 → W=40 0.621 (+0.075) and the curve is still rising at W=40
+(small 0.008 dip at W=30 vs W=20 is within noise). 6-cls F1 climbs iso 0.281 → W=10 0.326 (+0.045) and then plateaus flat through W=40 — more context
+doesn't buy more fine-grained accuracy after W=10. <strong>6-cls ρ keeps rising</strong> (iso 0.303 → W=40 0.566) even when nominal F1 plateaus — context
+sharpens the ordinal order of predictions more than their label choice.
+</p>
+
+<p class="narrative">
+<strong>Still the LLM ceiling for this project.</strong> Flash W=40 FULLROG 0.621 beats every local fine-tune cell on the same slice (Report 4: best local
+<code>R_full × parlasent</code> iso = 0.469).
+</p>
+
+<hr>
+
+<h2>Q6 — Does 6-cls-collapsed-to-3-cls match 3-cls-native? <span class="sub">knob: prompt scheme · FULLROG</span></h2>
+
+<p class="table-cap">3-cls-native vs 6-cls collapsed to 3-cls, same 2233 instances per row.</p>
+
+<table>
+  <thead>
+    <tr><th class="l">config</th><th>3-cls-native F1_3</th><th>6-cls → 3-cls collapsed F1_3</th><th>Δ (native − collapsed)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="l">Flash 0shot iso</td><td>0.546</td><td>0.475</td><td class="meh">+0.071</td></tr>
+    <tr><td class="l">Flash 0shot W=10</td><td>0.603</td><td>0.498</td><td class="bad">+0.105</td></tr>
+    <tr><td class="l">Flash 0shot W=20</td><td>0.616</td><td>0.491</td><td class="bad">+0.125</td></tr>
+    <tr><td class="l">Flash 0shot W=30</td><td>0.608</td><td>0.502</td><td class="bad">+0.106</td></tr>
+    <tr class="warn"><td class="l">Flash 0shot W=40</td><td>0.621</td><td>0.493</td><td class="bad">+0.128</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>Same 2233 instances per row.
+Collapse mapping: {predNeg, mixNeg} → negative; {neuNeg, neuPos} → neutral; {mixPos, predPos} → positive.</em></p>
+
+<p class="narrative">
+<strong>Scheme matters — run the scheme you want.</strong> 3-cls-native beats 6-cls-collapsed-to-3-cls at every W, and the gap widens with context from +0.07 at iso to
++0.13 at W=40. The 3-cls prompt genuinely sharpens the 3-way decision boundary in a way that merging 6-cls labels post-hoc can't recover. 6-cls is not a cost-free
+superset of 3-cls on this model.
+</p>
+
+<p class="table-cap">Context envelopes — F1 vs (W, target word count) on full-ROG (n=2233, ~445/bin).</p>
+<p class="narrative">
+Two 3-D surfaces: 3-cls on the left, 6-cls on the right, both over target word count.
+Transparent gray plane is iso F1 averaged across bins; stems pierce above (green) where context helped and below (red) where it hurt.
+Duration axis skipped — words already covers absolute length for text; duration is the audio-side lever (Report 5, Report 6).
+</p>
+
+<div class="fig-pair">
+  <figure>
+    <img class="figure" src="img/ctx_envelope_flash_words_FULLROG_v2.png"
+         alt="Flash 0shot 3-cls F1 (FULLROG n=2233) across context W × target word count">
+    <figcaption>3-cls · words · iso mean = 0.528.</figcaption>
+  </figure>
+  <figure>
+    <img class="figure" src="img/ctx_envelope_flash_words_6cls_FULLROG_v2.png"
+         alt="Flash 0shot 6-cls F1 (FULLROG n=2233) across context W × target word count">
+    <figcaption>6-cls · words · iso mean = 0.277.</figcaption>
+  </figure>
+</div>
+
+<p class="narrative">
+<strong>Ceiling break on 3-cls words.</strong> At the longest-word bin (>6 words), <strong>Flash 3-cls hits F1 = 0.728 at W=10</strong> — above the 0.699 IAA
+ceiling. On that slice Flash disagrees with the curator less often than annotators do with each other. Long-target utterances carry their own signal; context at any W already suffices to break ceiling there.
+</p>
+
+<p class="narrative">
+<strong>Where context pays most.</strong> On both schemes the biggest lift is at short-target bins:
+3-cls words 1-bin iso 0.311 → W=40 0.432 (<strong>+0.12 F1_3</strong>);
+6-cls words 1-bin iso 0.147 → W=30 0.246 (<strong>+0.10 F1_6</strong>).
+Short utterances really do need context; long ones already carry their own signal.
+</p>
+
+<p class="narrative">
+<strong>3-cls and 6-cls differ on context saturation.</strong> 3-cls keeps climbing: whole-eval F1 is still rising past W=30.
+6-cls plateaus at W=10: words peak 0.386 at W=30 — the surface is essentially flat across W.
+</p>
+
+<p class="narrative" style="color:#888;"><strong>Plot caveat.</strong>
+The 3-cls words plot has a degenerate quantile bin at (1 &lt; words &lt; 2) — word counts are integers and 1-word utterances are ~46 % of ROG, so the top-end quantile edges collapse.
+The 6-cls plot and the local-finetune plot (Report 4) use manual word-count edges {1, 2, 4, 6, 16} instead, which avoids the collapse.</p>
+
+<div class="init-concl">
+<strong>INITIAL CONCLUSION (FULLROG, both schemes).</strong>
+Context helps on the natural distribution. <strong>3-cls peak = W=40 at F1_3 = 0.621</strong> (+0.075 vs iso) and still trending up;
+<strong>6-cls peak = W=30 at F1_6 = 0.331</strong> (+0.050 vs iso) but plateaus at W=10.
+Short utterances take the biggest lift from context on both schemes; long utterances already carry their own signal.
+<strong>Prompt sensitivity is real</strong> — 3-cls-native beats 6-cls-collapsed by +0.07 F1_3 at iso and +0.13 at W=40.
+Running 6-cls when you want 3-cls loses measurable signal; run the scheme you want.
+<strong>Next lever: fshot stacking on top of context</strong> at the peak W (§0.4 in <code>COMMANDS.md</code>).
+</div>
+
+<details>
+  <summary style="font-size: 10.6pt; font-weight: 600;">
+    Verbatim context prompt (W=30, Flash 0-shot, 3-cls) — the exact string sent to Flash
+  </summary>
+  <div class="body">
+    <pre style="font-size: 8.2pt; line-height: 1.35; margin: 0; white-space: pre-wrap;">system   : You classify Slovenian spoken-dialogue utterances by sentiment.
+           You are shown a series of consecutive turns from one conversation
+           ([NONE] = no turn in that position); classify ONLY the turn marked
+           [TARGET], using the other turns as context.
+           Choose exactly one label from this list:
+           - negative
+           - neutral
+           - positive
+
+           Reply with only the label. No explanation.
+
+user     : Conversation:
+           [SPK1] prev utterance one (accumulated until cumulative word count ≥ W=30)
+           [SPK2] prev utterance two
+           [SPK1] prev utterance three
+           [SPK2] {target_text}  [TARGET]
+           [SPK1] next utterance one (accumulated until cumulative word count ≥ W=30)
+           [SPK2] next utterance two</pre>
+    <p style="font-size: 8.4pt; color: #666; margin-top: 0.8mm;">
+    Window construction: per-side word-count accumulator (<code>--context-words W</code>);
+    speakers collapsed to SPK1/SPK2/... in chronological first-seen order; boundary pads via
+    <code>[NONE]</code>. 6-cls variant lists the six long labels instead of the three. Target
+    marker tested in a sidecar — <code>eol</code> (end-of-line) wins because <code>own_line</code>
+    broke Haiku parsing. Verbatim script:
+    <code>scripts/2_probe_text/03_run_openrouter_text_context.py</code> (see <code>system_prompt</code>,
+    <code>render_window</code>).
+    </p>
+  </div>
+</details>
+
+<h2>Q7 — What does ASR text cost Flash at the peak config? <span class="sub">gold vs Chirp3-ASR · W=40 · FULLROG</span></h2>
+
+<p class="finding">
+Full-ROG rerun with Chirp3-ASR transcripts (WER_norm = 0.418) instead of gold text.
+<strong>3-cls F1 drops −0.054 (−8.7 %) and 6-cls drops only −0.011 (−3.3 %).</strong> Flash at W=40 is
+remarkably robust — ASR noise barely closes the gap to the local fine-tune ceiling.
+</p>
+
+<p class="table-cap">Flash 0shot W=40: gold text vs Chirp3-ASR text, same 2233 targets.</p>
+
+<table>
+  <thead>
+    <tr><th class="l">config</th><th>3-cls F1</th><th>6-cls F1</th><th>3-cls ρ</th><th>6-cls ρ</th><th>3-cls acc</th><th>cost</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="l">Flash W=40, <strong>gold</strong> text</td><td class="win">0.621</td><td class="good">0.329</td><td class="good">0.470</td><td class="win">0.566</td><td>0.778</td><td>$5.44</td></tr>
+    <tr><td class="l">Flash W=40, <strong>ASR</strong> text</td><td class="good">0.567</td><td class="good">0.318</td><td class="mid">0.397</td><td class="win">0.540</td><td>0.760</td><td>$5.32</td></tr>
+    <tr class="warn"><td class="l"><em>Δ (ASR − gold)</em></td><td class="meh"><em>−0.054</em></td><td class="mid"><em>−0.011</em></td><td class="meh"><em>−0.073</em></td><td class="mid"><em>−0.026</em></td><td class="mid"><em>−0.018</em></td><td>—</td></tr>
+    <tr class="baseline"><td class="l">full-ROG majority-class</td><td>0.278</td><td>0.125</td><td>0.000</td><td>0.000</td><td>0.718</td><td>—</td></tr>
+    <tr class="ceiling"><td class="l">IAA ceiling (FULLROG)</td><td>0.708</td><td>0.625</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.4pt; color:#666; margin-top:0;"><em>ASR run: <code>runs/from_remote/Full_ROG_dia-v2_OR_test/batch_FULLROG_ASR_CTXW40_20261124_142341/</code>.
+n=2233 (3-cls); n=2232 parsed of 2233 (6-cls). <strong>Both context sides are also ASR text</strong> in the ASR run —
+all W=40 flanking utterances come from the Chirp3 transcript. Cost: $2.01 (3-cls) + $3.31 (6-cls) = $5.32.
+See Report 7 (ASR chapter) for the full delta analysis including local fine-tune comparisons.</em></p>
+
+<div class="init-concl">
+<strong>Flash at W=40 is robust to real ASR noise.</strong> 3-cls F1_3 = 0.567 on Chirp3-ASR text vs 0.621 on gold
+(-0.054, −8.7 %). The 6-cls drop is negligible (−0.011): 6-cls ρ 0.566 → 0.540. The W=40 context window, even when
+drawn from ASR text, provides enough discourse signal to anchor the prediction. LLM lexical robustness absorbs what
+WER_norm = 0.418 throws at it. <strong>Production estimate: Flash W=40 on Chirp3-ASR text delivers F1_3 ≈ 0.57 on
+ROG-Dialog — 0.29 F1 above the majority baseline at zero extra training cost.</strong>
+</div>
+
+<section class="bib">
+  <h2>References</h2>
+  <ol>
+    <li id="bib-parlasent">Mochtak, M., Rupnik, P., Ljubešić, N. (2024).
+      <em>The ParlaSent Multilingual Training Dataset for Sentiment Identification in Parliamentary Proceedings.</em>
+      LREC-COLING 2024.
+      <a href="https://arxiv.org/abs/2309.09783">arXiv:2309.09783</a>.
+      Model: <a href="https://huggingface.co/classla/xlm-r-parlasent"><code>classla/xlm-r-parlasent</code></a>.
+      Benchmarks a parliamentary-tuned XLM-R against GPT-3.5 zero-shot — the reference point for our cheap-vs-frontier LLM probes above.</li>
+    <li id="bib-parlaspeech">Ljubešić, N., Rupnik, P. et al. (2024).
+      <em>ParlaSpeech: Automatic generation of parliamentary speech corpora.</em>
+      Corpus: <a href="http://hdl.handle.net/11356/1834"><code>ParlaSpeech-SI</code></a>.
+      Source of the parliament-speech transcripts + audio used as the <code>P</code> training mixture in Report 4.</li>
+    <li id="bib-xlmr">Conneau, A., Khandelwal, K., Goyal, N., Chaudhary, V., Wenzek, G., Guzmán, F., Grave, E., Ott, M., Zettlemoyer, L., Stoyanov, V. (2020).
+      <em>Unsupervised Cross-lingual Representation Learning at Scale.</em>
+      ACL 2020.
+      <a href="https://arxiv.org/abs/1911.02116">arXiv:1911.02116</a>.
+      <a href="https://huggingface.co/FacebookAI/xlm-roberta-large"><code>FacebookAI/xlm-roberta-large</code></a> backbone used across Report 4.</li>
+  </ol>
+</section>
+
+</body>
+</html>
