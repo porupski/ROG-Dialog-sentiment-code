@@ -1,0 +1,55 @@
+{
+  "_readme": [
+    "Defaults for scripts/9_deliv_finetune_audio/finetune.py. Every key must",
+    "name a real Config field in finetune.py (typos are hard errors). CLI flags",
+    "override these at runtime.",
+    "",
+    "Backbones in scope:",
+    "  - facebook/wav2vec2-base            (~95M, EN-only pretrain, 16 kHz raw)",
+    "  - facebook/wav2vec2-xls-r-300m      (~300M, multilingual incl. Slavic, 16 kHz raw)",
+    "  - facebook/w2v-bert-2.0             (log-Mel features via SeamlessM4TFeatureExtractor)",
+    "",
+    "Training inputs (--train-input):",
+    "  ROG      = rog_dia_v2 only",
+    "  PSMATCHED= parlaspeech_v4_si_matched_to_rog only",
+    "  ROG_PSM  = union, labels preserved (ROG int 0..5, PSM real-valued logit)",
+    "",
+    "Two fixed eval sets on every run: rog_dia_v2, parlaspeech_matched.",
+    "",
+    "normalize: 'zscore' fits mean/std on the train pool (matches text model);",
+    "'none' trains on raw labels (0..5 scale for ROG, real logit for PSM).",
+    "",
+    "min_duration_s / max_duration_s: applied as an in-memory filter when the",
+    "dataset is built; no separate pre-filtered JSONL is produced."
+  ],
+
+  "backbone": "facebook/wav2vec2-xls-r-300m",
+  "train_input": "ROG_PSM",
+
+  "batch_size": 8,
+  "grad_accum": 4,
+  "learning_rate": 1e-5,
+  "num_epochs": 10,
+  "weight_decay": 0.0,
+  "max_grad_norm": 1.0,
+  "warmup_fraction": 0.10,
+  "dataloader_num_workers": 2,
+  "seed": 42,
+
+  "min_duration_s": 0.0,
+  "max_duration_s": 15.0,
+
+  "normalize": "zscore",
+  "loss_function": "mse",
+
+  "freeze_encoder": false,
+  "freeze_layers_upto": null,
+
+  "dev_sources": ["rog_dia_v2"],
+  "best_dev_source": "rog_dia_v2",
+  "best_metric": "spearman",
+
+  "eval_sources": ["rog_dia_v2", "parlaspeech_matched"],
+
+  "out_dir": "runs_9/cell"
+}
