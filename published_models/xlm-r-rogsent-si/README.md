@@ -1,55 +1,97 @@
 ---
 license: cc-by-sa-4.0
 language:
-  - sl
+- sl
 pipeline_tag: text-classification
 library_name: transformers
 base_model: classla/xlm-r-parlasent
 tags:
-  - sentiment
-  - regression
-  - slovenian
-  - parliamentary
-  - dialogue
-  - rog-dialog
+- sentiment
+- regression
+- slovenian
+- parliamentary
+- dialogue
+- rog-dialog
 datasets:
-  - classla/ROG-Dialog
-  - classla/parlasent
-  - classla/parlaspeech-SI
+- classla/ROG-Dialog
+- classla/parlasent
+- classla/parlaspeech-SI
 metrics:
-  - f1
-  - mae
-  - spearmanr
+- f1
+- mae
+- spearmanr
 model-index:
-  - name: xlm-r-rogsent-si
-    results:
-      # Seed-42 publishable checkpoint; the body table also reports mean ± σ across 5 seeds.
-      - task: {type: text-classification, name: Slovenian sentiment regression (3-class collapse)}
-        dataset: {type: ROG-Dialog, name: ROG-Dialog v2 — full gold test}
-        metrics:
-          - type: f1,        value: 0.487, name: macro F1_3
-          - type: mae,       value: 0.810, name: mean absolute error
-          - type: spearmanr, value: 0.255, name: Spearman ρ
-      - task: {type: text-classification, name: Slovenian sentiment regression (3-class collapse)}
-        dataset: {type: ROG-Dialog, name: ROG-Dialog v2 — 2–20 s gold test}
-        metrics:
-          - type: f1,        value: 0.591, name: macro F1_3
-          - type: mae,       value: 0.773, name: mean absolute error
-          - type: spearmanr, value: 0.416, name: Spearman ρ
-      - task: {type: text-classification, name: Slovenian sentiment regression (3-class collapse)}
-        dataset: {type: ROG-Dialog, name: ROG-Dialog v2 — Chirp-3 ASR test}
-        metrics:
-          - type: f1,        value: 0.467, name: macro F1_3
-          - type: mae,       value: 0.833, name: mean absolute error
-          - type: spearmanr, value: 0.222, name: Spearman ρ
-      - task: {type: text-classification, name: Slovenian sentiment regression (3-class collapse)}
-        dataset: {type: parlasent, name: ParlaSent SL test}
-        metrics:
-          - type: f1,        value: 0.538, name: macro F1_3
-      - task: {type: text-classification, name: Slovenian sentiment regression (3-class collapse)}
-        dataset: {type: parlaspeech-SI, name: ParlaSpeech-SI matched-to-ROG test}
-        metrics:
-          - type: f1,        value: 0.690, name: macro F1_3
+- name: xlm-r-rogsent-si
+  results:
+  # Seed-42 publishable checkpoint; the body table also reports mean ± σ across 5 seeds.
+  - task:
+      type: text-classification
+      name: Slovenian sentiment regression (3-class collapse)
+    dataset:
+      type: ROG-Dialog
+      name: ROG-Dialog v2 — full gold test
+    metrics:
+    - type: f1
+      value: 0.487
+      name: macro F1_3
+    - type: mae
+      value: 0.810
+      name: mean absolute error
+    - type: spearmanr
+      value: 0.255
+      name: Spearman ρ
+  - task:
+      type: text-classification
+      name: Slovenian sentiment regression (3-class collapse)
+    dataset:
+      type: ROG-Dialog
+      name: ROG-Dialog v2 — 2–20 s gold test
+    metrics:
+    - type: f1
+      value: 0.591
+      name: macro F1_3
+    - type: mae
+      value: 0.773
+      name: mean absolute error
+    - type: spearmanr
+      value: 0.416
+      name: Spearman ρ
+  - task:
+      type: text-classification
+      name: Slovenian sentiment regression (3-class collapse)
+    dataset:
+      type: ROG-Dialog
+      name: ROG-Dialog v2 — Chirp-3 ASR test
+    metrics:
+    - type: f1
+      value: 0.467
+      name: macro F1_3
+    - type: mae
+      value: 0.833
+      name: mean absolute error
+    - type: spearmanr
+      value: 0.222
+      name: Spearman ρ
+  - task:
+      type: text-classification
+      name: Slovenian sentiment regression (3-class collapse)
+    dataset:
+      type: parlasent
+      name: ParlaSent SL test
+    metrics:
+    - type: f1
+      value: 0.538
+      name: macro F1_3
+  - task:
+      type: text-classification
+      name: Slovenian sentiment regression (3-class collapse)
+    dataset:
+      type: parlaspeech-SI
+      name: ParlaSpeech-SI matched-to-ROG test
+    metrics:
+    - type: f1
+      value: 0.690
+      name: macro F1_3
 ---
 
 # `xlm-r-rogsent-si` — Slovenian dialogue sentiment regressor
