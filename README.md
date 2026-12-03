@@ -13,6 +13,16 @@ Webpage hosting active results: https://porupski.github.io/ROG-Dialog-sentiment-
 
 ROG Dialog v2 on Clarin.si: http://hdl.handle.net/11356/2637
 
+**Published text deliverable (2026-12-02):** `xlm-r-rogsent-si`, a scalar
+regression head on `classla/xlm-r-parlasent` fine-tuned on gold ROG-Dialog v2.
+Headline F1_3 at seed 42: 0.487 ROG-gold-full / 0.591 ROG-gold-2s /
+0.467 ROG-asr-full / 0.538 ParlaSent-test / 0.690 ParlaSpeech-matched (mean
+± σ over 5 seeds in the card). Card + reproducible sweep code under
+[`published_models/xlm-r-rogsent-si/`](published_models/xlm-r-rogsent-si/) and
+[`scripts/8_deliv_finetune_text/`](scripts/8_deliv_finetune_text/); plan at
+[`published_models/PLAN.md`](published_models/PLAN.md).
+
+Audio deliverable (`5_finetune_audio/`) is the next phase.
 
 ---
 
@@ -40,7 +50,15 @@ scripts/
     run_matrix.py              the full 3 × 7 matrix runner (subprocess per cell)
     utils_text_finetune.py
     config.json, README.md
-  5_finetune_audio/            placeholder — same shape as 4_finetune_text/
+  5_finetune_audio/            next phase — same shape as 4_finetune_text/
+  7_open_router_asr/           Chirp-3 ROG transcripts (produced rog_dia_full_asr)
+  8_deliv_finetune_text/       cut-down deliverable path for the HF text model:
+    finetune.py, config.json   single engine (train + predict, --keep-model)
+    run_sweep.py               sweep 1 — XLM-R-L vs ParlaSent baselines + XLM-R-L grid
+    run_sweep2.py              sweep 2 — ParlaSent × {GOLD, ASR} epoch×LR grids
+    run_sweep3.py              sweep 3 — context window ablation (negative)
+    analyze_sweep.py           per-sweep report + seed-noise aggregator
+    data_prep/                 self-contained JSONL regeneration
 ```
 
 ---
@@ -101,24 +119,39 @@ python3 scripts/analyze_probe.py runs/<batch_dir>
 
 Each run writes `predictions.jsonl` in the same schema so `analyze_probe.py` works on any batch.
 
-**Fine-tune phase** — build the deliverable:
+**Fine-tune phase — exploratory matrix** (`scripts/4_finetune_text/`):
 
 ```bash
 # Smoke-test (CPU, ~1 min/cell, 128 train caps):
 python3 scripts/4_finetune_text/run_matrix.py --mode test
 
-# Full matrix (reserved GPU 2, tmux):
+# Full matrix (reserved GPU, tmux):
 tmux new -s six
 python3 scripts/4_finetune_text/run_matrix.py --mode full --use_gpu 2>&1 \
     | tee -a runs/finetune_$(date +%F_%H%M).log
 
-# Summarize the matrix (CSV + markdown report + heatmaps):
+# Summarize (CSV + markdown + heatmaps):
 python3 scripts/analyze_finetune.py runs/finetune_<stamp>
 ```
 
-The two analyzers are deliberately separate — `analyze_probe.py` reads predictions.jsonl
-batches (Krippendorff across runs, confusion matrices); `analyze_finetune.py` reads the
-per-cell `summary.json` the matrix engine emits (backbone × mixture × test matrices,
-best-cell ranking, transfer-gap table, self-labeled cell flagging).
+**Fine-tune phase — HF deliverable** (`scripts/8_deliv_finetune_text/`, outputs to `runs_8/`):
 
-See [`scripts/4_finetune_text/README.md`](scripts/4_finetune_text/README.md) for subset flags, output schema, and GPU-guard details.
+```bash
+# Three overnight sweeps picked the recipe: ParlaSent backbone, gold ROG-Dialog,
+# epochs=4, lr=8e-6, max_length=128. See published_models/PLAN.md.
+CUDA_VISIBLE_DEVICES=3 python3 scripts/8_deliv_finetune_text/run_sweep.py   # sweep 1
+CUDA_VISIBLE_DEVICES=3 python3 scripts/8_deliv_finetune_text/run_sweep2.py  # sweep 2
+CUDA_VISIBLE_DEVICES=3 python3 scripts/8_deliv_finetune_text/run_sweep3.py  # sweep 3 (context, negative)
+python3 scripts/8_deliv_finetune_text/analyze_sweep.py runs_8/sweep_<stamp>
+
+# 5-seed noise bar + publishable checkpoint:
+#   see scripts/8_deliv_finetune_text/run_sweep2.py docstring for the exact loop
+```
+
+The analyzers are deliberately separate — `analyze_probe.py` reads `predictions.jsonl`
+batches (Krippendorff across runs, confusion matrices); `analyze_finetune.py` reads the
+per-cell `summary.json` from the 4_ matrix engine; `analyze_sweep.py` (in `8_deliv_...`)
+reads the per-cell summaries from `runs_8/` and condenses to the format the HF card expects.
+
+See [`scripts/4_finetune_text/README.md`](scripts/4_finetune_text/README.md) and
+[`scripts/8_deliv_finetune_text/README.md`](scripts/8_deliv_finetune_text/README.md) for details.
