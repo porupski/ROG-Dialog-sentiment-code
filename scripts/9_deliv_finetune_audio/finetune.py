@@ -159,9 +159,13 @@ class Config:
     max_duration_s: float = 15.0
     # Label handling
     normalize: str = "zscore"       # "zscore" | "none"
-    loss_function: str = "mse"      # "mse" | "l1"
-    # Backbone freezing
+    loss_function: str = "mse"      # "mse" | "l1" | "ccc"
+    # Backbone freezing. Orthogonal flags:
+    #   freeze_encoder          — lock the whole encoder (head-only probe)
+    #   freeze_feature_extractor — lock just the CNN frontend; transformer trains
+    #   freeze_layers_upto N     — lock the CNN + first N transformer layers
     freeze_encoder: bool = False
+    freeze_feature_extractor: bool = False
     freeze_layers_upto: int | None = None
     # Dev / best-epoch restore
     dev_sources: list = field(default_factory=lambda: ["rog_dia_v2"])
@@ -347,16 +351,40 @@ def compute_metrics_from_preds(y_gold_raw, y_pred_raw):
 # Regression heads — ported from ssp/4_instance_models/utils_instance_train.py,
 # plus a Wav2Vec2Bert twin for w2v-bert-2.0.
 # ---------------------------------------------------------------------------
+def _compute_loss(loss_type, pred, labels):
+    """MSE / L1 / CCC. CCC is concordance correlation, the standard loss for
+    dimensional SER (Wagner et al. 2022) — penalizes both correlation and
+    mean/variance drift, which tends to prevent the mean-collapse pattern we
+    saw with xls-r-300m under plain MSE."""
+    import torch
+    import torch.nn as nn
+    if loss_type == "mse":
+        return nn.MSELoss()(pred.view(-1), labels.view(-1))
+    if loss_type == "l1":
+        return nn.L1Loss()(pred.view(-1), labels.view(-1))
+    if loss_type == "ccc":
+        p = pred.view(-1); g = labels.view(-1)
+        pm, gm = p.mean(), g.mean()
+        pv = ((p - pm) ** 2).mean()
+        gv = ((g - gm) ** 2).mean()
+        cov = ((p - pm) * (g - gm)).mean()
+        ccc = (2 * cov) / (pv + gv + (pm - gm) ** 2 + 1e-8)
+        return 1.0 - ccc
+    raise ValueError(f"unknown loss_function={loss_type!r}")
+
+
 def _build_regression_classes():
     """Lazy-import transformers only when needed, so argparse --help is fast."""
     import torch.nn as nn
     from transformers import (
         Wav2Vec2Model, Wav2Vec2PreTrainedModel,
         Wav2Vec2BertModel, Wav2Vec2BertPreTrainedModel,
+        HubertModel, HubertPreTrainedModel,
+        WavLMModel, WavLMPreTrainedModel,
     )
 
     class Wav2Vec2ForRegression(Wav2Vec2PreTrainedModel):
-        """Wav2Vec2 + masked mean-pool + Linear(1). MSE or L1."""
+        """Wav2Vec2 + masked mean-pool + Linear(1). MSE/L1/CCC."""
         def __init__(self, config, loss_type: str = "mse"):
             super().__init__(config)
             self.wav2vec2 = Wav2Vec2Model(config)
@@ -381,16 +409,13 @@ def _build_regression_classes():
             else:
                 pooled = h.mean(dim=1)
             logits = self.regression_head(pooled)
-            loss = None
-            if labels is not None:
-                fct = nn.MSELoss() if self.loss_type == "mse" else nn.L1Loss()
-                loss = fct(logits.view(-1), labels.view(-1))
+            loss = _compute_loss(self.loss_type, logits, labels) if labels is not None else None
             return {"loss": loss, "logits": logits.view(-1)}
 
     class Wav2Vec2BertForRegression(Wav2Vec2BertPreTrainedModel):
-        """Wav2Vec2-BERT 2.0 + masked mean-pool + Linear(1). MSE or L1.
-        Input is log-Mel features (B, T, feat_dim); the model's own subsampling
-        helper maps the input-side attention mask to the hidden-sequence mask."""
+        """Wav2Vec2-BERT 2.0 + masked mean-pool + Linear(1). 2-D log-Mel input;
+        the model's own subsampling helper maps input-side attention mask to
+        hidden-sequence mask."""
         def __init__(self, config, loss_type: str = "mse"):
             super().__init__(config)
             self.wav2vec2_bert = Wav2Vec2BertModel(config)
@@ -400,8 +425,6 @@ def _build_regression_classes():
 
         def _feat_mask(self, feat_len, attn):
             import torch
-            # Try the model's own helper (handles conv-subsampling exactly);
-            # fall back to proportional-stride indexing if unavailable.
             try:
                 return self.wav2vec2_bert._get_feature_vector_attention_mask(feat_len, attn)
             except Exception:
@@ -420,13 +443,82 @@ def _build_regression_classes():
             else:
                 pooled = h.mean(dim=1)
             logits = self.regression_head(pooled)
-            loss = None
-            if labels is not None:
-                fct = nn.MSELoss() if self.loss_type == "mse" else nn.L1Loss()
-                loss = fct(logits.view(-1), labels.view(-1))
+            loss = _compute_loss(self.loss_type, logits, labels) if labels is not None else None
             return {"loss": loss, "logits": logits.view(-1)}
 
-    return Wav2Vec2ForRegression, Wav2Vec2BertForRegression
+    class HubertForRegression(HubertPreTrainedModel):
+        """HuBERT + masked mean-pool + Linear(1). Raw 16 kHz input, same shape
+        as wav2vec2 — needed because HuBERT exposes its own PreTrainedModel
+        base class in transformers."""
+        def __init__(self, config, loss_type: str = "mse"):
+            super().__init__(config)
+            self.hubert = HubertModel(config)
+            self.regression_head = nn.Linear(config.hidden_size, 1)
+            self.loss_type = loss_type
+            self.post_init()
+
+        def _feat_mask(self, feat_len, attn):
+            import torch
+            try:
+                return self.hubert._get_feature_vector_attention_mask(feat_len, attn)
+            except Exception:
+                stride = attn.shape[1] / feat_len
+                idx = (torch.arange(feat_len, device=attn.device) * stride).long()
+                idx = torch.clamp(idx, max=attn.shape[1] - 1)
+                return torch.index_select(attn, 1, idx)
+
+        def forward(self, input_values, attention_mask=None, labels=None):
+            import torch
+            out = self.hubert(input_values, attention_mask=attention_mask)
+            h = out.last_hidden_state
+            if attention_mask is not None:
+                m = self._feat_mask(h.shape[1], attention_mask).unsqueeze(-1).float()
+                pooled = (h * m).sum(dim=1) / torch.clamp(m.sum(dim=1), min=1e-9)
+            else:
+                pooled = h.mean(dim=1)
+            logits = self.regression_head(pooled)
+            loss = _compute_loss(self.loss_type, logits, labels) if labels is not None else None
+            return {"loss": loss, "logits": logits.view(-1)}
+
+    class WavLMForRegression(WavLMPreTrainedModel):
+        """WavLM + masked mean-pool + Linear(1). Raw 16 kHz input, shares the
+        wav2vec2-like interface."""
+        def __init__(self, config, loss_type: str = "mse"):
+            super().__init__(config)
+            self.wavlm = WavLMModel(config)
+            self.regression_head = nn.Linear(config.hidden_size, 1)
+            self.loss_type = loss_type
+            self.post_init()
+
+        def _feat_mask(self, feat_len, attn):
+            import torch
+            try:
+                return self.wavlm._get_feature_vector_attention_mask(feat_len, attn)
+            except Exception:
+                stride = attn.shape[1] / feat_len
+                idx = (torch.arange(feat_len, device=attn.device) * stride).long()
+                idx = torch.clamp(idx, max=attn.shape[1] - 1)
+                return torch.index_select(attn, 1, idx)
+
+        def forward(self, input_values, attention_mask=None, labels=None):
+            import torch
+            out = self.wavlm(input_values, attention_mask=attention_mask)
+            h = out.last_hidden_state
+            if attention_mask is not None:
+                m = self._feat_mask(h.shape[1], attention_mask).unsqueeze(-1).float()
+                pooled = (h * m).sum(dim=1) / torch.clamp(m.sum(dim=1), min=1e-9)
+            else:
+                pooled = h.mean(dim=1)
+            logits = self.regression_head(pooled)
+            loss = _compute_loss(self.loss_type, logits, labels) if labels is not None else None
+            return {"loss": loss, "logits": logits.view(-1)}
+
+    return {
+        "wav2vec2":      Wav2Vec2ForRegression,
+        "wav2vec2-bert": Wav2Vec2BertForRegression,
+        "hubert":        HubertForRegression,
+        "wavlm":         WavLMForRegression,
+    }
 
 
 def build_model_and_extractor(cfg: Config):
@@ -435,29 +527,30 @@ def build_model_and_extractor(cfg: Config):
     mask the mean-pool collapses over padding (the regression-collapse bug)."""
     from transformers import (
         AutoConfig, AutoFeatureExtractor,
-        Wav2Vec2Model, Wav2Vec2BertModel,
+        Wav2Vec2Model, Wav2Vec2BertModel, HubertModel, WavLMModel,
     )
 
     config_obj = AutoConfig.from_pretrained(cfg.backbone, num_labels=1)
     model_type = getattr(config_obj, "model_type", "unknown")
 
-    W2VReg, W2VBReg = _build_regression_classes()
-
-    if model_type == "wav2vec2":
-        model = W2VReg(config_obj, loss_type=cfg.loss_function)
-        model.wav2vec2 = Wav2Vec2Model.from_pretrained(
-            cfg.backbone, config=config_obj, ignore_mismatched_sizes=True,
-        )
-    elif model_type == "wav2vec2-bert":
-        model = W2VBReg(config_obj, loss_type=cfg.loss_function)
-        model.wav2vec2_bert = Wav2Vec2BertModel.from_pretrained(
-            cfg.backbone, config=config_obj, ignore_mismatched_sizes=True,
-        )
-    else:
+    cls_by_type = _build_regression_classes()
+    if model_type not in cls_by_type:
         raise SystemExit(
             f"unsupported backbone model_type={model_type!r} ({cfg.backbone!r}). "
-            f"Add a matching regression head to finetune.py."
+            f"Supported: {sorted(cls_by_type)}. Add a matching regression head."
         )
+
+    model = cls_by_type[model_type](config_obj, loss_type=cfg.loss_function)
+    # The backbone encoder lives under model.<base_model_prefix>. Reload the
+    # pretrained encoder weights into it, ignoring any task-head mismatch from
+    # the checkpoint (e.g. audeering's 3-output A/D/V head vs. our 1-output).
+    backbone_cls = {
+        "wav2vec2": Wav2Vec2Model, "wav2vec2-bert": Wav2Vec2BertModel,
+        "hubert":   HubertModel,   "wavlm":         WavLMModel,
+    }[model_type]
+    setattr(model, model.base_model_prefix, backbone_cls.from_pretrained(
+        cfg.backbone, config=config_obj, ignore_mismatched_sizes=True,
+    ))
 
     fe = AutoFeatureExtractor.from_pretrained(cfg.backbone)
     fe.return_attention_mask = True
@@ -466,9 +559,24 @@ def build_model_and_extractor(cfg: Config):
     return model, fe, model_type
 
 
+def _freeze_feature_extractor(backbone):
+    """Lock the CNN frontend (feature_extractor / feature_projection). Shared
+    helper for freeze_feature_extractor and freeze_layers_upto. Returns the
+    number of frozen parameters."""
+    n = 0
+    for attr in ("feature_extractor", "feature_projection", "masked_spec_embed"):
+        sub = getattr(backbone, attr, None)
+        if hasattr(sub, "parameters"):
+            for p in sub.parameters():
+                if p.requires_grad:
+                    p.requires_grad = False; n += p.numel()
+    return n
+
+
 def _apply_freezing(model, cfg: Config):
-    """Honor cfg.freeze_encoder (lock all backbone params) and
-    cfg.freeze_layers_upto (lock feature extractor + N transformer blocks)."""
+    """Honor cfg.freeze_encoder, cfg.freeze_feature_extractor, and
+    cfg.freeze_layers_upto. Applied in that order — the broader option
+    subsumes the narrower one, so passing multiple is safe."""
     backbone_name = model.base_model_prefix
     backbone = getattr(model, backbone_name, None)
     if backbone is None:
@@ -480,23 +588,22 @@ def _apply_freezing(model, cfg: Config):
             n += p.numel()
         print(f"  [freeze] entire backbone '{backbone_name}' frozen ({n/1e6:.1f}M params)")
         return
+    if cfg.freeze_feature_extractor:
+        n = _freeze_feature_extractor(backbone)
+        print(f"  [freeze] CNN feature extractor frozen ({n/1e6:.1f}M params); "
+              f"transformer trains")
     if cfg.freeze_layers_upto is not None and cfg.freeze_layers_upto > 0:
-        n = 0
-        # Feature extractor / conv block names vary; try the known ones.
-        for attr in ("feature_extractor", "feature_projection", "masked_spec_embed"):
-            sub = getattr(backbone, attr, None)
-            if hasattr(sub, "parameters"):
-                for p in sub.parameters():
-                    p.requires_grad = False; n += p.numel()
+        n = _freeze_feature_extractor(backbone)
         enc = getattr(backbone, "encoder", None)
         layers = getattr(enc, "layers", None) if enc is not None else None
         if layers is not None:
             k = min(cfg.freeze_layers_upto, len(layers))
             for layer in layers[:k]:
                 for p in layer.parameters():
-                    p.requires_grad = False; n += p.numel()
-            print(f"  [freeze] feature extractor + first {k}/{len(layers)} "
-                  f"transformer layers frozen ({n/1e6:.1f}M params)")
+                    if p.requires_grad:
+                        p.requires_grad = False; n += p.numel()
+            print(f"  [freeze] CNN + first {k}/{len(layers)} transformer layers "
+                  f"frozen ({n/1e6:.1f}M params)")
 
 
 # ---------------------------------------------------------------------------
@@ -857,9 +964,16 @@ def main():
     p.add_argument("--max-duration", type=float, dest="max_duration_s",
                    help="In-memory duration upper bound in seconds (default 15.0).")
     p.add_argument("--normalize", choices=["zscore", "none"])
-    p.add_argument("--loss",      choices=["mse", "l1"], dest="loss_function")
-    p.add_argument("--freeze-encoder", action="store_true")
-    p.add_argument("--freeze-layers-upto", type=int)
+    p.add_argument("--loss",      choices=["mse", "l1", "ccc"], dest="loss_function",
+                   help="mse|l1|ccc — ccc is concordance correlation, the "
+                        "standard loss for dimensional SER (Wagner et al. 2022).")
+    p.add_argument("--freeze-encoder", action="store_true",
+                   help="Head-only probe: lock the entire backbone, only train the head.")
+    p.add_argument("--freeze-feature-extractor", action="store_true",
+                   help="Lock just the CNN frontend; transformer blocks still train. "
+                        "Standard recipe for dimensional SER.")
+    p.add_argument("--freeze-layers-upto", type=int,
+                   help="Lock CNN + first N transformer layers.")
     p.add_argument("--best-dev-source", choices=list(SOURCES))
     p.add_argument("--best-metric",     choices=["spearman", "macro_f1_3cls", "macro_f1_6cls", "r2"])
     p.add_argument("--out", "-o",  default=None)
@@ -884,6 +998,7 @@ def main():
     if args.normalize is not None:       cfg.normalize = args.normalize
     if args.loss_function is not None:   cfg.loss_function = args.loss_function
     if args.freeze_encoder:              cfg.freeze_encoder = True
+    if args.freeze_feature_extractor:    cfg.freeze_feature_extractor = True
     if args.freeze_layers_upto is not None: cfg.freeze_layers_upto = args.freeze_layers_upto
     if args.best_dev_source is not None: cfg.best_dev_source = args.best_dev_source
     if args.best_metric is not None:     cfg.best_metric = args.best_metric

@@ -1,27 +1,57 @@
 #!/usr/bin/env python3
 """Deliverable sweep for the audio HF-publication model.
 
-Block A — Backbone × train-input shoot-off, baseline recipe (9 cells):
-    {wav2vec2-base, xls-r-300m, w2v-bert-2.0}
-      × {ROG, PSMATCHED, ROG_PSM}
-      @ e10 / lr1e-5 / s42
-  This first pass tells us which backbone+data combo deserves the LR/epoch
-  tuning in Block B. Nothing after Block A should be queued until these 9
-  results have been eyeballed.
+Only the active block lives in `BLOCKS`. Retired blocks stay in this file
+as commented-out `def block_X(): ...` definitions, with a `# RETIRED
+YYYY-MM-DD` header and a one-line outcome, so the full arc of what was
+tried is readable from this file alone.
 
-Later blocks are added to this file once Block A results are in — Block B
-(LR×epoch grid on the Block-A winner), Block C (2s-min duration ablation),
-Block D (seed robustness on the champion). They live here commented out
-until Ivan confirms the next knob-set.
+Active block: C — emotion-primed backbones × CCC loss × freeze-CNN recipe.
 
 Usage (from repo root, on remote):
   python3 scripts/9_deliv_finetune_audio/run_sweep.py --dry-run
-  python3 scripts/9_deliv_finetune_audio/run_sweep.py --gpu 0
-  python3 scripts/9_deliv_finetune_audio/run_sweep.py --blocks A
+  python3 scripts/9_deliv_finetune_audio/run_sweep.py --gpu 3
   python3 scripts/9_deliv_finetune_audio/run_sweep.py --pause-after 3
   python3 scripts/9_deliv_finetune_audio/run_sweep.py --from-step 4
 
 Outputs land under runs_9/sweep_<stamp>/; combined log at sweep.log.
+
+RUN LOG (append-only):
+
+  Block A — queued 2026-12-04, 9 cells (3 backbones {wav2vec2-base,
+    xls-r-300m, w2v-bert-2.0} × 3 train-inputs {ROG, PSMATCHED, ROG_PSM}
+    @ e10 / lr1e-5 / s42). Output: runs_9/sweep_20261204_005647/. Outcome:
+    only wav2vec2-base + ROG_PSM showed signal (ρ=0.32 on parlaspeech_matched);
+    all ρ on rog_dia_v2 ≈ 0; w2v-bert PSMATCHED + ROG_PSM OOMed.
+
+  Block B — queued 2026-12-04, 8 cells (w2v-bert rerun at BS=4×8 for OOM
+    fix + LR grid {3e-5, 5e-5, 1e-4} × {xls-r-300m, wav2vec2-base} ×
+    ROG_PSM @ 20 epochs). Output: runs_9/sweep_20261204_101830/. Outcome:
+    xls-r-300m moved off the flat line (B2 lr3e-5 peaks at ρ=0.087 on ROG,
+    ρ=0.14 on PS) but no cell beats Block A's wav2vec2-base + ROG_PSM on
+    PS eval. wav2vec2-base at longer epochs got *worse*, suggesting the
+    wav2vec2 family's inductive bias is the ceiling, not the LR.
+
+  Block C — queued 2026-12-05, 12 cells, ~16 h budget. Two sub-plans:
+    C1-3 (AB rewind, 3 cells): the AB-top backbones re-run with the Wagner
+      et al. 2022 dimensional-SER recipe (CCC loss, freeze CNN frontend,
+      lr=1e-4, e10), to isolate whether the ceiling in AB was loss+recipe
+      or the backbone itself: {wav2vec2-base, xls-r-300m, w2v-bert-2.0} ×
+      ROG_PSM.
+    C4-8 (new emotion-primed backbones, 5 cells): same Wagner recipe:
+      1. audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim (VAD-regr
+         on MSP-Podcast — the direct-valence candidate)
+      2. superb/hubert-large-superb-er (IEMOCAP emotion-primed)
+      3. microsoft/wavlm-large (strongest paralinguistic SSL per ParaLBench)
+      4. superb/wav2vec2-base-superb-er (small emotion-primed control)
+      5. classla/wav2vecbert2-filledPause (Slovenian wav2vec2-bert, encoder
+         saw hours of ROG audio via disfluency task — domain adaptation
+         experiment; frame head is discarded, encoder transferred)
+    C9  (loss ablation, 1 cell): audeering + MSE instead of CCC — isolates
+      whether CCC is the fix vs. just the freeze-CNN + lr=1e-4 recipe.
+    C10-12 (deeper on top picks, 3 cells): audeering, hubert-L, wavlm-L ×
+      e20 — see if 20 epochs lifts them past 10.
+    All cells: ROG_PSM, seed 42. Sweep dir TBD.
 """
 from __future__ import annotations
 
@@ -40,33 +70,17 @@ RUNS_DIR = ROOT / "runs_9"
 
 STAMP = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
 
-BACKBONES = [
-    ("facebook/wav2vec2-base",        "w2v2base"),
-    ("facebook/wav2vec2-xls-r-300m",  "xlsr300m"),
-    ("facebook/w2v-bert-2.0",         "w2vbert2"),
-]
-SHORT = {bb: short for bb, short in BACKBONES}
-
-# Per-backbone recipe overrides. Keyed on backbone slug; merged onto each cell
-# after its explicit args, so an in-cell override still wins. Used to fix the
-# w2v-bert OOM on long (>~8s) parlaspeech utterances while keeping effective
-# batch size at 32 (= batch_size * grad_accum) so numbers stay comparable.
+# Per-backbone recipe overrides. Keyed on backbone slug; merged onto each
+# cell after its explicit args, so an in-cell override still wins. Used to
+# fit wav2vec2-bert-family models (which balloon memory on long utterances
+# via their 2-D log-Mel pipeline) into a 24 GB GPU while keeping effective
+# batch size at 32 (= batch_size × grad_accum) so numbers stay comparable.
 BACKBONE_PROFILES = {
-    "facebook/w2v-bert-2.0": {"batch_size": 4, "grad_accum": 8},
+    "facebook/w2v-bert-2.0":              {"batch_size": 4, "grad_accum": 8},
+    "classla/wav2vecbert2-filledPause":   {"batch_size": 4, "grad_accum": 8},
 }
 
-TRAIN_INPUTS = ["ROG", "PSMATCHED", "ROG_PSM"]
-
 BASELINE_SEED = 42
-BASELINE_LR = 1e-5
-BASELINE_EPOCHS = 10
-
-# Block B — diagnostic on the Block-A finding that only wav2vec2-base +
-# ROG_PSM showed signal, and nothing cracked rho on rog_dia_v2. Pushes to
-# 20 epochs and sweeps LR on the two wav2vec2-family backbones, plus the
-# w2v-bert rerun that OOMed in Block A.
-BLOCK_B_EPOCHS = 20
-BLOCK_B_LR_GRID = [3e-5, 5e-5, 1e-4]
 
 
 class Tee:
@@ -107,99 +121,180 @@ def _fmt_lr(lr):
     return s
 
 
-def block_A():
+# ─────────────────────────────────────────────────────────────────────────
+# RETIRED 2026-12-04 — Block A (shoot-off, 9 cells, 3 backbones × 3 train)
+# Outcome: wav2vec2-base + ROG_PSM only signal (ρ=0.32 on PS); ρ≈0 on ROG.
+# Preserved for reproducibility.
+#
+# BLOCK_A_BACKBONES = [
+#     ("facebook/wav2vec2-base",        "w2v2base"),
+#     ("facebook/wav2vec2-xls-r-300m",  "xlsr300m"),
+#     ("facebook/w2v-bert-2.0",         "w2vbert2"),
+# ]
+# BLOCK_A_TRAIN_INPUTS = ["ROG", "PSMATCHED", "ROG_PSM"]
+# BLOCK_A_LR = 1e-5
+# BLOCK_A_EPOCHS = 10
+#
+# def block_A():
+#     cells = []
+#     for backbone, short in BLOCK_A_BACKBONES:
+#         for ti in BLOCK_A_TRAIN_INPUTS:
+#             tag = (f"A_{short}_{ti}_e{BLOCK_A_EPOCHS}_"
+#                    f"lr{_fmt_lr(BLOCK_A_LR)}_s{BASELINE_SEED}")
+#             cells.append({
+#                 "block": "A", "tag": tag,
+#                 "args": [
+#                     "--backbone", backbone,
+#                     "--train-input", ti,
+#                     "--epochs", str(BLOCK_A_EPOCHS),
+#                     "--lr", str(BLOCK_A_LR),
+#                     "--seed", str(BASELINE_SEED),
+#                     "--run-tag", tag,
+#                 ],
+#             })
+#     return cells
+#
+# ─────────────────────────────────────────────────────────────────────────
+# RETIRED 2026-12-05 — Block B (w2v-bert rerun + LR grid, 8 cells)
+# Outcome: xls-r-300m peaked at ρ=0.087 on ROG @ lr3e-5; wav2vec2-base at
+# higher LR got worse. wav2vec2 family's ceiling, not an LR issue — pivot
+# to emotion-primed backbones in Block C.
+# Preserved for reproducibility.
+#
+# BLOCK_B_EPOCHS = 20
+# BLOCK_B_LR_GRID = [3e-5, 5e-5, 1e-4]
+#
+# def block_B():
+#     cells = []
+#     # B1 — w2v-bert reruns at Block-A recipe (profile fixes OOM).
+#     for ti in ("PSMATCHED", "ROG_PSM"):
+#         tag = (f"B1_w2vbert2_{ti}_e{BLOCK_A_EPOCHS}_"
+#                f"lr{_fmt_lr(BLOCK_A_LR)}_s{BASELINE_SEED}")
+#         cells.append({
+#             "block": "B", "tag": tag,
+#             "args": [
+#                 "--backbone", "facebook/w2v-bert-2.0",
+#                 "--train-input", ti,
+#                 "--epochs", str(BLOCK_A_EPOCHS),
+#                 "--lr", str(BLOCK_A_LR),
+#                 "--seed", str(BASELINE_SEED),
+#                 "--run-tag", tag,
+#             ],
+#         })
+#     # B2 — xls-r-300m × LR grid × 20 epochs on ROG_PSM.
+#     for lr in BLOCK_B_LR_GRID:
+#         tag = (f"B2_xlsr300m_ROG_PSM_e{BLOCK_B_EPOCHS}_"
+#                f"lr{_fmt_lr(lr)}_s{BASELINE_SEED}")
+#         cells.append({
+#             "block": "B", "tag": tag,
+#             "args": [
+#                 "--backbone", "facebook/wav2vec2-xls-r-300m",
+#                 "--train-input", "ROG_PSM",
+#                 "--epochs", str(BLOCK_B_EPOCHS),
+#                 "--lr", str(lr),
+#                 "--seed", str(BASELINE_SEED),
+#                 "--run-tag", tag,
+#             ],
+#         })
+#     # B3 — wav2vec2-base × LR grid × 20 epochs on ROG_PSM.
+#     for lr in BLOCK_B_LR_GRID:
+#         tag = (f"B3_w2v2base_ROG_PSM_e{BLOCK_B_EPOCHS}_"
+#                f"lr{_fmt_lr(lr)}_s{BASELINE_SEED}")
+#         cells.append({
+#             "block": "B", "tag": tag,
+#             "args": [
+#                 "--backbone", "facebook/wav2vec2-base",
+#                 "--train-input", "ROG_PSM",
+#                 "--epochs", str(BLOCK_B_EPOCHS),
+#                 "--lr", str(lr),
+#                 "--seed", str(BASELINE_SEED),
+#                 "--run-tag", tag,
+#             ],
+#         })
+#     return cells
+#
+# ─────────────────────────────────────────────────────────────────────────
+
+# Block C — Wagner et al. 2022 dimensional-SER recipe (CCC loss + freeze
+# CNN frontend + lr=1e-4). Rationale: Blocks A/B showed wav2vec2 family
+# can't find Slovenian parliamentary sentiment with MSE loss + standard
+# fine-tune (peak ρ=0.087 on ROG, mean-collapse in most cells). Edison
+# lit sweep (misc/edison_lit_agent_response_05dec2026.md) names CCC loss
+# as the standard fix for the collapse pattern. Block C has three tiers:
+#
+#   C1-3  AB-top backbones rewound with Wagner recipe (cheap, fast diag)
+#   C4-8  New emotion-primed backbones at the Wagner recipe (main plan)
+#   C9    MSE control on the expected winner (loss contribution isolated)
+#   C10-12 Longer (e20) on the three most-promising emotion-primed picks
+#
+# 12 cells, estimated ~15–16 h wall.
+BLOCK_C_LR = 1e-4
+BLOCK_C_SEED = BASELINE_SEED
+
+# C1-3 — AB rewinds at the Wagner recipe.
+BLOCK_C_AB_REWINDS = [
+    ("facebook/wav2vec2-base",        "w2v2base"),
+    ("facebook/wav2vec2-xls-r-300m",  "xlsr300m"),
+    ("facebook/w2v-bert-2.0",         "w2vbert2"),
+]
+
+# C4-8 — New emotion/paralinguistic-primed backbones.
+BLOCK_C_NEW_BACKBONES = [
+    ("audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim", "audVAD"),
+    ("superb/hubert-large-superb-er",                         "hubertLer"),
+    ("microsoft/wavlm-large",                                 "wavlmL"),
+    ("superb/wav2vec2-base-superb-er",                        "w2v2ber"),
+    ("classla/wav2vecbert2-filledPause",                      "wbfpSL"),
+]
+
+# C10-12 — Deeper (20-epoch) runs on the three expected top picks from C4-8.
+BLOCK_C_DEEPER_BACKBONES = [
+    ("audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim", "audVAD"),
+    ("superb/hubert-large-superb-er",                         "hubertLer"),
+    ("microsoft/wavlm-large",                                 "wavlmL"),
+]
+
+
+def _wagner_cell(backbone, short, tier, epochs, loss="ccc"):
+    loss_tag = loss  # "ccc" or "mse"
+    tag = (f"{tier}_{short}_ROG_PSM_e{epochs}_"
+           f"lr{_fmt_lr(BLOCK_C_LR)}_{loss_tag}_freezefe_s{BLOCK_C_SEED}")
+    return {
+        "block": "C", "tag": tag,
+        "args": [
+            "--backbone", backbone,
+            "--train-input", "ROG_PSM",
+            "--epochs", str(epochs),
+            "--lr", str(BLOCK_C_LR),
+            "--seed", str(BLOCK_C_SEED),
+            "--loss", loss,
+            "--freeze-feature-extractor",
+            "--run-tag", tag,
+        ],
+    }
+
+
+def block_C():
     cells = []
-    for backbone, short in BACKBONES:
-        for ti in TRAIN_INPUTS:
-            tag = (f"A_{short}_{ti}_e{BASELINE_EPOCHS}_"
-                   f"lr{_fmt_lr(BASELINE_LR)}_s{BASELINE_SEED}")
-            cells.append({
-                "block": "A", "tag": tag,
-                "args": [
-                    "--backbone", backbone,
-                    "--train-input", ti,
-                    "--epochs", str(BASELINE_EPOCHS),
-                    "--lr", str(BASELINE_LR),
-                    "--seed", str(BASELINE_SEED),
-                    "--run-tag", tag,
-                ],
-            })
+    # C1-3 — AB rewinds at Wagner recipe (fast; small models first).
+    for bb, short in BLOCK_C_AB_REWINDS:
+        cells.append(_wagner_cell(bb, short, "C1", epochs=10))
+    # C4-8 — New emotion-primed backbones.
+    for bb, short in BLOCK_C_NEW_BACKBONES:
+        cells.append(_wagner_cell(bb, short, "C2", epochs=10))
+    # C9 — MSE control on audeering (loss ablation, isolates CCC contribution).
+    cells.append(_wagner_cell(
+        "audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim",
+        "audVAD", "C3", epochs=10, loss="mse",
+    ))
+    # C10-12 — Deeper (e20) on the three expected top picks.
+    for bb, short in BLOCK_C_DEEPER_BACKBONES:
+        cells.append(_wagner_cell(bb, short, "C4", epochs=20))
     return cells
-
-
-def block_B():
-    """Diagnostic after Block A:
-      - B1 (2 cells): rerun w2v-bert PSMATCHED and ROG_PSM — OOM fix comes
-        from the backbone profile (batch=4, grad_accum=8). Same e10/lr1e-5
-        recipe as Block A so the numbers slot into the Block-A table.
-      - B2 (3 cells): xls-r-300m × ROG_PSM × LR grid @ 20 epochs.
-      - B3 (3 cells): wav2vec2-base × ROG_PSM × LR grid @ 20 epochs.
-    ROG_PSM only because it was the only train-input with any PS-eval signal
-    in Block A. The 2s duration filter is intentionally not applied — ROG's
-    longer utterances are the clean ones and stay in."""
-    cells = []
-
-    # B1 — w2v-bert reruns at the Block-A recipe.
-    for ti in ("PSMATCHED", "ROG_PSM"):
-        tag = (f"B1_w2vbert2_{ti}_e{BASELINE_EPOCHS}_"
-               f"lr{_fmt_lr(BASELINE_LR)}_s{BASELINE_SEED}")
-        cells.append({
-            "block": "B", "tag": tag,
-            "args": [
-                "--backbone", "facebook/w2v-bert-2.0",
-                "--train-input", ti,
-                "--epochs", str(BASELINE_EPOCHS),
-                "--lr", str(BASELINE_LR),
-                "--seed", str(BASELINE_SEED),
-                "--run-tag", tag,
-            ],
-        })
-
-    # B2 — xls-r-300m LR sweep, 20 epochs, ROG_PSM.
-    for lr in BLOCK_B_LR_GRID:
-        tag = (f"B2_xlsr300m_ROG_PSM_e{BLOCK_B_EPOCHS}_"
-               f"lr{_fmt_lr(lr)}_s{BASELINE_SEED}")
-        cells.append({
-            "block": "B", "tag": tag,
-            "args": [
-                "--backbone", "facebook/wav2vec2-xls-r-300m",
-                "--train-input", "ROG_PSM",
-                "--epochs", str(BLOCK_B_EPOCHS),
-                "--lr", str(lr),
-                "--seed", str(BASELINE_SEED),
-                "--run-tag", tag,
-            ],
-        })
-
-    # B3 — wav2vec2-base LR sweep, 20 epochs, ROG_PSM.
-    for lr in BLOCK_B_LR_GRID:
-        tag = (f"B3_w2v2base_ROG_PSM_e{BLOCK_B_EPOCHS}_"
-               f"lr{_fmt_lr(lr)}_s{BASELINE_SEED}")
-        cells.append({
-            "block": "B", "tag": tag,
-            "args": [
-                "--backbone", "facebook/wav2vec2-base",
-                "--train-input", "ROG_PSM",
-                "--epochs", str(BLOCK_B_EPOCHS),
-                "--lr", str(lr),
-                "--seed", str(BASELINE_SEED),
-                "--run-tag", tag,
-            ],
-        })
-
-    return cells
-
-
-# Future blocks — populated after Block B results land.
-# def block_C(): ...   # LR × epoch grid on winner / duration ablation
-# def block_D(): ...   # seed robustness on champion
 
 
 BLOCKS = {
-    "A": block_A,
-    "B": block_B,
-    # "C": block_C,
-    # "D": block_D,
+    "C": block_C,
 }
 
 
