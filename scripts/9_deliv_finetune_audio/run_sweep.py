@@ -6,11 +6,12 @@ as commented-out `def block_X(): ...` definitions, with a `# RETIRED
 YYYY-MM-DD` header and a one-line outcome, so the full arc of what was
 tried is readable from this file alone.
 
-Active block: C — emotion-primed backbones × CCC loss × freeze-CNN recipe.
+Active block: D — deliverable lock-in. Two parts, toggle by comment-block
+inside block_D(): Part 1 = LR sanity (2 cells), Part 2 = seed sweep (8 cells).
 
 Usage (from repo root, on remote):
   python3 scripts/9_deliv_finetune_audio/run_sweep.py --dry-run
-  python3 scripts/9_deliv_finetune_audio/run_sweep.py --gpu 3
+  python3 scripts/9_deliv_finetune_audio/run_sweep.py --gpu 4
   python3 scripts/9_deliv_finetune_audio/run_sweep.py --pause-after 3
   python3 scripts/9_deliv_finetune_audio/run_sweep.py --from-step 4
 
@@ -32,26 +33,29 @@ RUN LOG (append-only):
     PS eval. wav2vec2-base at longer epochs got *worse*, suggesting the
     wav2vec2 family's inductive bias is the ceiling, not the LR.
 
-  Block C — queued 2026-12-05, 12 cells, ~16 h budget. Two sub-plans:
-    C1-3 (AB rewind, 3 cells): the AB-top backbones re-run with the Wagner
-      et al. 2022 dimensional-SER recipe (CCC loss, freeze CNN frontend,
-      lr=1e-4, e10), to isolate whether the ceiling in AB was loss+recipe
-      or the backbone itself: {wav2vec2-base, xls-r-300m, w2v-bert-2.0} ×
-      ROG_PSM.
-    C4-8 (new emotion-primed backbones, 5 cells): same Wagner recipe:
-      1. audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim (VAD-regr
-         on MSP-Podcast — the direct-valence candidate)
-      2. superb/hubert-large-superb-er (IEMOCAP emotion-primed)
-      3. microsoft/wavlm-large (strongest paralinguistic SSL per ParaLBench)
-      4. superb/wav2vec2-base-superb-er (small emotion-primed control)
-      5. classla/wav2vecbert2-filledPause (Slovenian wav2vec2-bert, encoder
-         saw hours of ROG audio via disfluency task — domain adaptation
-         experiment; frame head is discarded, encoder transferred)
-    C9  (loss ablation, 1 cell): audeering + MSE instead of CCC — isolates
-      whether CCC is the fix vs. just the freeze-CNN + lr=1e-4 recipe.
-    C10-12 (deeper on top picks, 3 cells): audeering, hubert-L, wavlm-L ×
-      e20 — see if 20 epochs lifts them past 10.
-    All cells: ROG_PSM, seed 42. Sweep dir TBD.
+  Block C — queued 2026-12-05, 12 cells (AB rewinds + 5 emotion-primed
+    backbones + MSE control + 3 e20 deepenings). Output:
+    runs_9/sweep_20261205_175206/. Outcome: AB ceiling held — peak ρ=0.082
+    on rog_dia_v2 (audVAD e10 ccc), statistically indistinguishable from
+    the 0.087 AB ceiling. e20 neutral or harmful (hubertLer collapsed to
+    ρ=-0.044). Every R² < 0. BUT wavlm-large hit ρ=0.296 on
+    parlaspeech_matched at both e10 and e20 — the one real positive finding.
+    filledPause hypothesis falsified (ρ=0.028 ROG / 0.081 PS, worse than
+    vanilla w2v-bert-2.0 base). Winner for deliverable: audeering-VAD,
+    e10, lr=1e-4, CCC, freeze-FE.
+
+  Block D — queued 2026-12-07, deliverable lock-in. Two parts, toggled
+    inside block_D() by uncommenting the right half:
+    Part 1 (ACTIVE first, 2 cells, ~2 h): LR sanity on the winning
+      recipe — audeering-VAD × {5e-5, 2e-4} × ROG_PSM × e10 × ccc. Closes
+      the "Wagner's lr=1e-4 is an inherited assumption" gap. Pick best LR
+      for Part 2.
+    Part 2 (ACTIVE after Part 1, 8 cells, ~15 h): seed-variance estimation
+      on the two findings. audeering-VAD × 6 seeds {0..5} at the Part 1
+      winner LR (deliverable baseline on primary); wavlm-large × 2 seeds
+      {0, 1} at e10, lr=1e-4 (defends the PSMATCHED ρ=0.296 claim).
+      Edit BLOCK_D_SEEDS_LR before running Part 2 if Part 1 moves the LR
+      off 1e-4.
 """
 from __future__ import annotations
 
@@ -214,59 +218,97 @@ def _fmt_lr(lr):
 #     return cells
 #
 # ─────────────────────────────────────────────────────────────────────────
-
-# Block C — Wagner et al. 2022 dimensional-SER recipe (CCC loss + freeze
-# CNN frontend + lr=1e-4). Rationale: Blocks A/B showed wav2vec2 family
-# can't find Slovenian parliamentary sentiment with MSE loss + standard
-# fine-tune (peak ρ=0.087 on ROG, mean-collapse in most cells). Edison
-# lit sweep (misc/edison_lit_agent_response_05dec2026.md) names CCC loss
-# as the standard fix for the collapse pattern. Block C has three tiers:
+# RETIRED 2026-12-07 — Block C (Wagner recipe sweep, 12 cells)
+# Outcome: AB ceiling held on primary (peak ρ=0.082 on rog_dia_v2,
+# audVAD e10 ccc). Every R² < 0. wavlm-large hit ρ=0.296 on
+# parlaspeech_matched (positive finding). filledPause Slovenian-adaptation
+# hypothesis falsified. Winner for deliverable: audeering-VAD e10 lr=1e-4
+# ccc freeze-FE. See runs_9/sweep_20261205_175206/.
+# Preserved for reproducibility.
 #
-#   C1-3  AB-top backbones rewound with Wagner recipe (cheap, fast diag)
-#   C4-8  New emotion-primed backbones at the Wagner recipe (main plan)
-#   C9    MSE control on the expected winner (loss contribution isolated)
-#   C10-12 Longer (e20) on the three most-promising emotion-primed picks
+# BLOCK_C_LR = 1e-4
+# BLOCK_C_SEED = BASELINE_SEED
 #
-# 12 cells, estimated ~15–16 h wall.
-BLOCK_C_LR = 1e-4
-BLOCK_C_SEED = BASELINE_SEED
+# BLOCK_C_AB_REWINDS = [
+#     ("facebook/wav2vec2-base",        "w2v2base"),
+#     ("facebook/wav2vec2-xls-r-300m",  "xlsr300m"),
+#     ("facebook/w2v-bert-2.0",         "w2vbert2"),
+# ]
+# BLOCK_C_NEW_BACKBONES = [
+#     ("audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim", "audVAD"),
+#     ("superb/hubert-large-superb-er",                         "hubertLer"),
+#     ("microsoft/wavlm-large",                                 "wavlmL"),
+#     ("superb/wav2vec2-base-superb-er",                        "w2v2ber"),
+#     ("classla/wav2vecbert2-filledPause",                      "wbfpSL"),
+# ]
+# BLOCK_C_DEEPER_BACKBONES = [
+#     ("audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim", "audVAD"),
+#     ("superb/hubert-large-superb-er",                         "hubertLer"),
+#     ("microsoft/wavlm-large",                                 "wavlmL"),
+# ]
+#
+# def _wagner_cell(backbone, short, tier, epochs, loss="ccc"):
+#     tag = (f"{tier}_{short}_ROG_PSM_e{epochs}_"
+#            f"lr{_fmt_lr(BLOCK_C_LR)}_{loss}_freezefe_s{BLOCK_C_SEED}")
+#     return {
+#         "block": "C", "tag": tag,
+#         "args": [
+#             "--backbone", backbone,
+#             "--train-input", "ROG_PSM",
+#             "--epochs", str(epochs),
+#             "--lr", str(BLOCK_C_LR),
+#             "--seed", str(BLOCK_C_SEED),
+#             "--loss", loss,
+#             "--freeze-feature-extractor",
+#             "--run-tag", tag,
+#         ],
+#     }
+#
+# def block_C():
+#     cells = []
+#     for bb, short in BLOCK_C_AB_REWINDS:
+#         cells.append(_wagner_cell(bb, short, "C1", epochs=10))
+#     for bb, short in BLOCK_C_NEW_BACKBONES:
+#         cells.append(_wagner_cell(bb, short, "C2", epochs=10))
+#     cells.append(_wagner_cell(
+#         "audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim",
+#         "audVAD", "C3", epochs=10, loss="mse",
+#     ))
+#     for bb, short in BLOCK_C_DEEPER_BACKBONES:
+#         cells.append(_wagner_cell(bb, short, "C4", epochs=20))
+#     return cells
+#
+# ─────────────────────────────────────────────────────────────────────────
 
-# C1-3 — AB rewinds at the Wagner recipe.
-BLOCK_C_AB_REWINDS = [
-    ("facebook/wav2vec2-base",        "w2v2base"),
-    ("facebook/wav2vec2-xls-r-300m",  "xlsr300m"),
-    ("facebook/w2v-bert-2.0",         "w2vbert2"),
-]
+# Block D — deliverable lock-in. Two parts; toggle by comment-block inside
+# block_D(). Part 1 = LR sanity on the Block C winner (audeering-VAD e10
+# ccc freeze-FE); Part 2 = seed-variance for the deliverable baseline and
+# for the wavlm-large PSMATCHED claim.
+BLOCK_D_SEED = BASELINE_SEED        # seed used by Part 1 (LR sanity)
+BLOCK_D_SEEDS_LR = 1e-4             # <-- edit before Part 2 if Part 1 winner ≠ 1e-4
 
-# C4-8 — New emotion/paralinguistic-primed backbones.
-BLOCK_C_NEW_BACKBONES = [
-    ("audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim", "audVAD"),
-    ("superb/hubert-large-superb-er",                         "hubertLer"),
-    ("microsoft/wavlm-large",                                 "wavlmL"),
-    ("superb/wav2vec2-base-superb-er",                        "w2v2ber"),
-    ("classla/wav2vecbert2-filledPause",                      "wbfpSL"),
-]
+# Part 1 LR grid (around Wagner's 1e-4; symmetric half-decade either side).
+BLOCK_D_LR_GRID = [5e-5, 2e-4]
 
-# C10-12 — Deeper (20-epoch) runs on the three expected top picks from C4-8.
-BLOCK_C_DEEPER_BACKBONES = [
-    ("audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim", "audVAD"),
-    ("superb/hubert-large-superb-er",                         "hubertLer"),
-    ("microsoft/wavlm-large",                                 "wavlmL"),
-]
+# Part 2 seed lists.
+BLOCK_D_AUDVAD_SEEDS = [0, 1, 2, 3, 4, 5]   # audeering-VAD (primary deliverable)
+BLOCK_D_WAVLM_SEEDS  = [0, 1]               # wavlm-large  (PSMATCHED claim)
+
+AUDVAD = ("audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim", "audVAD")
+WAVLML = ("microsoft/wavlm-large",                                 "wavlmL")
 
 
-def _wagner_cell(backbone, short, tier, epochs, loss="ccc"):
-    loss_tag = loss  # "ccc" or "mse"
+def _wagner_cell(backbone, short, tier, epochs, lr, seed, loss="ccc"):
     tag = (f"{tier}_{short}_ROG_PSM_e{epochs}_"
-           f"lr{_fmt_lr(BLOCK_C_LR)}_{loss_tag}_freezefe_s{BLOCK_C_SEED}")
+           f"lr{_fmt_lr(lr)}_{loss}_freezefe_s{seed}")
     return {
-        "block": "C", "tag": tag,
+        "block": "D", "tag": tag,
         "args": [
             "--backbone", backbone,
             "--train-input", "ROG_PSM",
             "--epochs", str(epochs),
-            "--lr", str(BLOCK_C_LR),
-            "--seed", str(BLOCK_C_SEED),
+            "--lr", str(lr),
+            "--seed", str(seed),
             "--loss", loss,
             "--freeze-feature-extractor",
             "--run-tag", tag,
@@ -274,27 +316,39 @@ def _wagner_cell(backbone, short, tier, epochs, loss="ccc"):
     }
 
 
-def block_C():
+def block_D():
     cells = []
-    # C1-3 — AB rewinds at Wagner recipe (fast; small models first).
-    for bb, short in BLOCK_C_AB_REWINDS:
-        cells.append(_wagner_cell(bb, short, "C1", epochs=10))
-    # C4-8 — New emotion-primed backbones.
-    for bb, short in BLOCK_C_NEW_BACKBONES:
-        cells.append(_wagner_cell(bb, short, "C2", epochs=10))
-    # C9 — MSE control on audeering (loss ablation, isolates CCC contribution).
-    cells.append(_wagner_cell(
-        "audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim",
-        "audVAD", "C3", epochs=10, loss="mse",
-    ))
-    # C10-12 — Deeper (e20) on the three expected top picks.
-    for bb, short in BLOCK_C_DEEPER_BACKBONES:
-        cells.append(_wagner_cell(bb, short, "C4", epochs=20))
+
+    # ────────────────────────────────────────────────────────────────────
+    # D Part 1 — LR sanity (ACTIVE; 2 cells, ~2 h).
+    # Comment this block out and uncomment Part 2 below once the winning
+    # LR is picked from the Part 1 leaderboard.
+    bb, short = AUDVAD
+    for lr in BLOCK_D_LR_GRID:
+        cells.append(_wagner_cell(bb, short, "D0",
+                                  epochs=10, lr=lr, seed=BLOCK_D_SEED))
+    # ────────────────────────────────────────────────────────────────────
+
+    # ────────────────────────────────────────────────────────────────────
+    # D Part 2 — seed sweep (INACTIVE; 8 cells, ~15 h).
+    # After Part 1: set BLOCK_D_SEEDS_LR above to the winning LR if ≠ 1e-4,
+    # comment out Part 1 above, and uncomment this block.
+    #
+    # bb, short = AUDVAD
+    # for s in BLOCK_D_AUDVAD_SEEDS:
+    #     cells.append(_wagner_cell(bb, short, "D1",
+    #                               epochs=10, lr=BLOCK_D_SEEDS_LR, seed=s))
+    # bb, short = WAVLML
+    # for s in BLOCK_D_WAVLM_SEEDS:
+    #     cells.append(_wagner_cell(bb, short, "D2",
+    #                               epochs=10, lr=BLOCK_D_SEEDS_LR, seed=s))
+    # ────────────────────────────────────────────────────────────────────
+
     return cells
 
 
 BLOCKS = {
-    "C": block_C,
+    "D": block_D,
 }
 
 
