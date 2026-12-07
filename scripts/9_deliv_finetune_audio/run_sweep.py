@@ -320,28 +320,28 @@ def block_D():
     cells = []
 
     # ────────────────────────────────────────────────────────────────────
-    # D Part 1 — LR sanity (ACTIVE; 2 cells, ~2 h).
-    # Comment this block out and uncomment Part 2 below once the winning
-    # LR is picked from the Part 1 leaderboard.
-    bb, short = AUDVAD
-    for lr in BLOCK_D_LR_GRID:
-        cells.append(_wagner_cell(bb, short, "D0",
-                                  epochs=10, lr=lr, seed=BLOCK_D_SEED))
+    # D Part 1 — LR sanity (DONE 2026-12-07; ρ on rog_dia_v2:
+    # 5e-5→0.071, 1e-4→0.082, 2e-4→0.041. Wagner's 1e-4 held; verified).
+    # Output: runs_9/sweep_20261207_<...>/.
+    #
+    # bb, short = AUDVAD
+    # for lr in BLOCK_D_LR_GRID:
+    #     cells.append(_wagner_cell(bb, short, "D0",
+    #                               epochs=10, lr=lr, seed=BLOCK_D_SEED))
     # ────────────────────────────────────────────────────────────────────
 
     # ────────────────────────────────────────────────────────────────────
-    # D Part 2 — seed sweep (INACTIVE; 8 cells, ~15 h).
-    # After Part 1: set BLOCK_D_SEEDS_LR above to the winning LR if ≠ 1e-4,
-    # comment out Part 1 above, and uncomment this block.
-    #
-    # bb, short = AUDVAD
-    # for s in BLOCK_D_AUDVAD_SEEDS:
-    #     cells.append(_wagner_cell(bb, short, "D1",
-    #                               epochs=10, lr=BLOCK_D_SEEDS_LR, seed=s))
-    # bb, short = WAVLML
-    # for s in BLOCK_D_WAVLM_SEEDS:
-    #     cells.append(_wagner_cell(bb, short, "D2",
-    #                               epochs=10, lr=BLOCK_D_SEEDS_LR, seed=s))
+    # D Part 2 — seed sweep (ACTIVE; 8 cells, ~15 h).
+    # audeering-VAD × 6 seeds → deliverable baseline on primary.
+    # wavlm-large × 2 seeds   → defends PSMATCHED ρ=0.296 claim.
+    bb, short = AUDVAD
+    for s in BLOCK_D_AUDVAD_SEEDS:
+        cells.append(_wagner_cell(bb, short, "D1",
+                                  epochs=10, lr=BLOCK_D_SEEDS_LR, seed=s))
+    bb, short = WAVLML
+    for s in BLOCK_D_WAVLM_SEEDS:
+        cells.append(_wagner_cell(bb, short, "D2",
+                                  epochs=10, lr=BLOCK_D_SEEDS_LR, seed=s))
     # ────────────────────────────────────────────────────────────────────
 
     return cells
