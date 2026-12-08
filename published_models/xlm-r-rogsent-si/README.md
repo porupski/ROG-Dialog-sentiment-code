@@ -152,33 +152,70 @@ v2), recipe `epochs=4 · lr=8e-6 · max_length=128`. Publishable checkpoint
 from seed 42; mean ± σ taken over 5 seeds (42, 1337, 2024, 7, 99) at the
 same cell.
 
-| Eval set              | n    | F1_3 mean ± σ (n=5) | F1_3 (s42) | MAE (s42) | ρ (s42) |
-|-----------------------|-----:|--------------------:|-----------:|----------:|--------:|
-| ROG-gold-full         | 2233 | 0.453 ± 0.037       | **0.487**  | 0.810     | 0.255   |
-| ROG-gold-2s           |  434 | 0.547 ± 0.072       | **0.591**  | 0.773     | 0.416   |
-| ROG-asr-full          | 2233 | 0.437 ± 0.024       | **0.467**  | 0.833     | 0.222   |
-| ParlaSent-test        |  366 | 0.543 ± 0.061       | **0.538**  | 0.987     | 0.668   |
-| ParlaSpeech-matched † |  295 | 0.700 ± 0.060       | **0.690**  | 0.515     | 0.891   |
+**macro F1_3** (3-class collapse)
+
+| Eval set              | n    | F1_3 mean ± σ (n=5) | F1_3 (s42) | MAE (s42) |
+|-----------------------|-----:|--------------------:|-----------:|----------:|
+| ROG-gold-full         | 2233 | 0.453 ± 0.037       | **0.487**  | 0.810     |
+| ROG-gold-2s           |  434 | 0.547 ± 0.072       | **0.591**  | 0.773     |
+| ROG-asr-full          | 2233 | 0.437 ± 0.024       | **0.467**  | 0.833     |
+| ParlaSent-test        |  366 | 0.543 ± 0.061       | **0.538**  | 0.987     |
+| ParlaSpeech-matched † |  295 | 0.700 ± 0.060       | **0.690**  | 0.515     |
+
+**Spearman ρ** (ordinal, on the 0–5 ParlaSent scale — more informative than F1_3)
+
+| Eval set              | n    | ρ mean ± σ (n=5)       | ρ (s42)    |
+|-----------------------|-----:|-----------------------:|-----------:|
+| ROG-gold-full         | 2233 | _ρ-TBD-mean_±_ρ-TBD-σ_ | **0.255**  |
+| ROG-gold-2s           |  434 | _ρ-TBD-mean_±_ρ-TBD-σ_ | **0.416**  |
+| ROG-asr-full          | 2233 | _ρ-TBD-mean_±_ρ-TBD-σ_ | **0.222**  |
+| ParlaSent-test        |  366 | _ρ-TBD-mean_±_ρ-TBD-σ_ | **0.668**  |
+| ParlaSpeech-matched † |  295 | _ρ-TBD-mean_±_ρ-TBD-σ_ | **0.891**  |
 
 Seed 42 is the publishable checkpoint. It is the best of the 5 seeds on the
-primary deployment anchor (ROG-asr-full: 0.467 vs seed-pool mean 0.437),
+primary deployment anchor (ROG-asr-full: F1_3 = 0.467 vs seed-pool mean 0.437),
 and tied-best or best on 4 of 5 eval sets. The ParlaSpeech-matched column
 has the lowest variance across seeds because of the self-labelling caveat (†).
 
-Source: `runs_8/final_20261202_114458/_report/summary.md`.
+Source: `runs_8/final_20261202_114458/_report/summary.md`. The ρ mean ± σ cells
+are filled in from the per-cell `summary.json` files via
+[`aux/collect_rho.py`](./aux/collect_rho.py).
 
 ### Reference rows
 
-Two reference points on the same five eval sets:
+Three reference points on the same five eval sets: the stock ParlaSent 0-shot
+(lower reference), the strongest XLM-R-Large from-scratch cell we found
+(local-model reference), and Gemini Flash via OpenRouter (API ceiling).
+All numbers on **full ROG** test splits unless noted.
 
-| Model                                                  | ROG-gold-full | ROG-gold-2s | ROG-asr-full | ParlaSent-test | ParlaSpeech-matched † |
-|--------------------------------------------------------|--------------:|------------:|-------------:|---------------:|----------------------:|
-| `classla/xlm-r-parlasent` (0-shot)                     | 0.421 | 0.457 | 0.386 | 0.666 | 1.000 † |
-| XLM-R-Large fine-tuned (GA, e8/lr4e-6, seed 42) ‡      | 0.462 | 0.548 | 0.440 | 0.452 | 0.512 |
-| **xlm-r-rogsent-si (this model)**                            | **0.487** | **0.591** | **0.467** | **0.538** | 0.690 |
+**macro F1_3** (3-class collapse)
+
+| Model                                                             | ROG-gold-full | ROG-gold-2s | ROG-asr-full | ParlaSent-test | ParlaSpeech-matched † |
+|-------------------------------------------------------------------|--------------:|------------:|-------------:|---------------:|----------------------:|
+| `classla/xlm-r-parlasent` (0-shot)                                | 0.421 | 0.457 | 0.386 | 0.666 | 1.000 † |
+| XLM-R-Large fine-tuned (GA, e8/lr4e-6, seed 42) ‡                 | 0.462 | 0.548 | 0.440 | 0.452 | 0.512 |
+| Gemini Flash 0-shot, isolated (W=0, OR text, gold) §              | 0.546 |   –   |     – |     – |     – |
+| Gemini Flash 0-shot, W=20 context (OR text, gold) §               | **0.616** |   –   |     – |     – |     – |
+| Gemini Flash 0-shot, W=40 context (OR text, Chirp-3 ASR) §        |     – |   –   | **0.567** |     – |     – |
+| **xlm-r-rogsent-si (this model)**                                       | **0.487** | **0.591** | **0.467** | **0.538** | 0.690 |
+
+**Spearman ρ** (same runs)
+
+| Model                                                             | ROG-gold-full | ROG-gold-2s | ROG-asr-full | ParlaSent-test | ParlaSpeech-matched † |
+|-------------------------------------------------------------------|--------------:|------------:|-------------:|---------------:|----------------------:|
+| `classla/xlm-r-parlasent` (0-shot)                                | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ |
+| XLM-R-Large fine-tuned (GA, e8/lr4e-6, seed 42) ‡                 | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ |
+| Gemini Flash 0-shot, isolated (W=0, OR text, gold) §              | 0.353 |   –   |     – |     – |     – |
+| Gemini Flash 0-shot, W=20 context (OR text, gold) §               | **0.464** |   –   |     – |     – |     – |
+| Gemini Flash 0-shot, W=40 context (OR text, Chirp-3 ASR) §        |     – |   –   | **0.397** |     – |     – |
+| **xlm-r-rogsent-si (this model)**                                       | **0.255** | **0.416** | **0.222** | **0.668** | 0.891 |
 
 Lift over the 0-shot baseline on the ASR anchor: **+0.081 F1_3** (from 0.386
-to 0.467). Lift over the strongest XLM-R-L cell we found: **+0.027 F1_3**.
+to 0.467). Lift over the strongest XLM-R-L cell: **+0.027 F1_3**. Gap to the
+Flash API ceiling on the same anchor: **−0.100 F1_3** / **−0.175 ρ** — the
+spoken-dialogue text in ASR form still costs a frontier model ~0.05 F1_3
+versus clean gold text (0.616 → 0.567), and the local model trails the API
+ceiling by a further margin.
 
 † **ParlaSpeech-matched caveat.** The label on every ParlaSpeech-SI row is
 itself the output of `classla/xlm-r-parlasent` (field `ParlaSent_logit`). The
@@ -193,13 +230,26 @@ The 3×3 epoch×LR grid was single-seed and noisy; 6/9 cells collapsed to the
 predict-the-mean trivial solution (F1_3 ≈ 0.276). We do not claim this is the
 XLM-R-L ceiling, only "a single-seed 3×3 at comparable compute."
 
+§ **Flash rows.** Gemini 3.8 Flash (`google/gemini-3.8-flash` on OpenRouter),
+3-class prompt, 0-shot. W is the symmetric per-side context-word threshold
+built by the `data_prep/prep_rog_context.py` renderer. Full-ROG test
+(n=2233) in all three Flash rows; see
+`runs/from_remote/Full_ROG_dia-v2_OR_test/batch_FULLROG_*` for the raw
+batches. Text source: gold ROG transcript for the gold rows; Chirp-3 ASR
+transcript for the ASR row. Costs for the three Flash rows combined: ~$5
+on OpenRouter at the November 2026 pricing.
+
+
 ### Context window — final ablation (negative result)
 
 We asked whether feeding the model rendered multi-turn context would move the
 headline. Three cells at the champion recipe
 (ParlaSent + GOLD, e4 / lr8e-6, `max_length = 320`), window W ∈ {10, 20, 30}
 words per side, `[SPK*] / [TARGET]` markers (built by
-`data_prep/prep_rog_context.py`):
+`data_prep/prep_rog_context.py`). The Gemini Flash rows (API, OR text,
+0-shot, 3-cls prompt, full-ROG test) are shown as a same-W LLM ceiling.
+
+**macro F1_3** (3-class collapse)
 
 | Train input   | ROG-gold-full | ROG-gold-2s | ROG-asr-full | ParlaSent-test | ParlaSpeech-matched † |
 |---------------|--------------:|------------:|-------------:|---------------:|----------------------:|
@@ -207,32 +257,58 @@ words per side, `[SPK*] / [TARGET]` markers (built by
 | GOLD_CTXW10   | 0.459 | 0.539 | 0.425 | 0.455 | 0.583 |
 | GOLD_CTXW20   | 0.452 | 0.523 | 0.418 | 0.510 | 0.589 |
 | GOLD_CTXW30   | 0.443 | 0.527 | 0.403 | 0.432 | 0.514 |
+| _Flash 0-shot, gold, W=0_  | _0.546_ |   –   |   –   |     – |     – |
+| _Flash 0-shot, gold, W=10_ | _0.603_ |   –   |   –   |     – |     – |
+| _Flash 0-shot, gold, W=20_ | _0.616_ |   –   |   –   |     – |     – |
+| _Flash 0-shot, gold, W=30_ | _0.608_ |   –   |   –   |     – |     – |
 
-Source: `runs_8/sweep_20261201_231332/_report/summary.md`.
+**Spearman ρ** (same runs)
 
-Context does **not** help — F1_3 drops monotonically with window size on every
-eval set we care about. We ship the W=0 model.
+| Train input   | ROG-gold-full | ROG-gold-2s | ROG-asr-full | ParlaSent-test | ParlaSpeech-matched † |
+|---------------|--------------:|------------:|-------------:|---------------:|----------------------:|
+| GOLD (W = 0)  | **0.255** | **0.416** | **0.222** | 0.668 | 0.891 |
+| GOLD_CTXW10   | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ |
+| GOLD_CTXW20   | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ |
+| GOLD_CTXW30   | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ |
+| _Flash 0-shot, gold, W=0_  | _0.353_ |   –   |   –   |     – |     – |
+| _Flash 0-shot, gold, W=10_ | _0.447_ |   –   |   –   |     – |     – |
+| _Flash 0-shot, gold, W=20_ | _0.464_ |   –   |   –   |     – |     – |
+| _Flash 0-shot, gold, W=30_ | _0.449_ |   –   |   –   |     – |     – |
 
-**Future work.** This test uses a per-side *word* threshold (30, 20, 10 words);
-the OR-probe context sweep that motivated the test used W ≥ 10 on a differently
-labelled task where ambiguity concentrated in long turns. Three obvious
-follow-ups before writing the signal off:
+Source (local): `runs_8/sweep_20261201_231332/_report/summary.md`.
+Source (Flash): `runs/from_remote/Full_ROG_dia-v2_OR_test/batch_FULLROG_CTXW{0,10,20,30}_*`
+on-disk `predictions.jsonl`, aggregated by
+[`aux/collect_flash_rho.py`](./aux/collect_flash_rho.py).
+
+Context does **not** help the local fine-tune — F1_3 drops monotonically with
+window size on every eval set we care about. We ship the W=0 model. The same
+window sweep on Flash moves in the *opposite* direction: F1_3 rises
+monotonically from 0.546 at W=0 to a peak of 0.616 at W=20 (ρ: 0.353 →
+**0.464**), then falls back at W=30. So the context signal is real but the
+local model's current context pipeline fails to capture it — see the future-
+work note below.
+
+**Future work on local context.** The current renderer concatenates speaker-
+tagged turns with `[SPK*]` markers and a `[TARGET]` wrapper; Ljubešić et al.
+recommend `[SEP]` tokens between turns for this family of base model. A rerun
+with `[SEP]`-separated context is on the agenda before writing this result off.
+Three further ideas we did not get to:
 (1) try very short windows (W ≤ 5 words, one neighbouring utterance),
 (2) condition only on the previous speaker turn rather than symmetric W,
 (3) restrict context to sub-2-second (short-turn) rows where the single-
-utterance signal is weakest — this is the segment where dialogue context
-should matter most and is washed out by averaging over the full test set.
+utterance signal is weakest — the segment where dialogue context should
+matter most and is washed out by averaging over the full test set.
 
 ### Confusion matrices (champion, 3-class)
 
-<!-- Replace with the PNG from runs_8/sweep_<stamp>/_report/confusion_wall_*.png -->
-<!-- or regenerate from `confusion_wall_parlasent.json` after the final run.    -->
-
-![confusion wall placeholder](./confusion_wall.png)
+![confusion wall](./confusion_wall.png)
 
 Rows = gold, cols = predicted; cell values are row-normalized recall.
-One 3×3 panel per eval set. See `confusion_wall.json` alongside this card for
-raw counts.
+One 3×3 panel per eval set (ROG-gold-full, ROG-gold-2s, ROG-asr-full,
+ParlaSent-test, ParlaSpeech-matched †). Raw counts in
+`confusion_wall.json` alongside this card. Both files are produced from
+the publishable seed-42 checkpoint's `predictions_*.jsonl` by
+[`aux/plot_confusion_wall.py`](./aux/plot_confusion_wall.py).
 
 ### Full sweep tables
 
