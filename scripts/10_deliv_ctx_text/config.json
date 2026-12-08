@@ -1,0 +1,47 @@
+{
+  "_readme": [
+    "Defaults for 10_deliv_ctx_text/finetune.py. Every key must name a real Config",
+    "field (typos are hard errors). CLI flags override these at runtime.",
+    "",
+    "This package's ONE job: fine-tune classla/xlm-r-parlasent on gold ROG with",
+    "context windows rendered using XLM-R's native </s> separator, then compare",
+    "against the W=0 headline that lives at runs_8/sweep_20261201_133407/",
+    "04_parlasent_GOLD_e4_lr8e-6_s42/summary.json.",
+    "",
+    "Recipe locked at the sweep-2 step-4 champion (e4 / lr8e-6 / s42), identical",
+    "to scripts/8_deliv_finetune_text/run_sweep3.py. max_length is bumped to 320",
+    "because W=30 SEP windows push past 128 tokens. GOLD_CTXW20_SEP is the",
+    "default --train-input because W=20 was the 8_deliv ρ peak on ParlaSent.",
+    "",
+    "Backbone is pinned to classla/xlm-r-parlasent — the 8_deliv sweep ruled out",
+    "XLM-R-L as a context backbone. Don't re-litigate here."
+  ],
+
+  "backbone": "classla/xlm-r-parlasent",
+  "train_input": "GOLD_CTXW20_SEP",
+
+  "max_length": 320,
+  "batch_size": 32,
+  "grad_accum": 1,
+  "learning_rate": 8e-6,
+  "num_epochs": 4,
+  "weight_decay": 0.01,
+  "max_grad_norm": 1.0,
+  "warmup_fraction": 0.10,
+  "dataloader_num_workers": 2,
+  "seed": 42,
+
+  "dev_sources": ["rog_dia_full", "rog_dia_full_asr"],
+  "best_dev_source": "rog_dia_full_asr",
+  "best_metric": "macro_f1_3cls",
+
+  "eval_sources": [
+    "rog_dia_full",
+    "rog_dia_2s",
+    "rog_dia_full_asr",
+    "parlasent_sl",
+    "parlaspeech_matched"
+  ],
+
+  "out_dir": "runs_10/cell"
+}

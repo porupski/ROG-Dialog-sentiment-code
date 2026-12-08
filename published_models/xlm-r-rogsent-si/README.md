@@ -164,13 +164,13 @@ same cell.
 
 **Spearman ρ** (ordinal, on the 0–5 ParlaSent scale — more informative than F1_3)
 
-| Eval set              | n    | ρ mean ± σ (n=5)       | ρ (s42)    |
-|-----------------------|-----:|-----------------------:|-----------:|
-| ROG-gold-full         | 2233 | _ρ-TBD-mean_±_ρ-TBD-σ_ | **0.255**  |
-| ROG-gold-2s           |  434 | _ρ-TBD-mean_±_ρ-TBD-σ_ | **0.416**  |
-| ROG-asr-full          | 2233 | _ρ-TBD-mean_±_ρ-TBD-σ_ | **0.222**  |
-| ParlaSent-test        |  366 | _ρ-TBD-mean_±_ρ-TBD-σ_ | **0.668**  |
-| ParlaSpeech-matched † |  295 | _ρ-TBD-mean_±_ρ-TBD-σ_ | **0.891**  |
+| Eval set              | n    | ρ mean ± σ (n=5) | ρ (s42)    |
+|-----------------------|-----:|-----------------:|-----------:|
+| ROG-gold-full         | 2233 | 0.251 ± 0.005    | **0.255**  |
+| ROG-gold-2s           |  434 | 0.431 ± 0.012    | **0.416**  |
+| ROG-asr-full          | 2233 | 0.203 ± 0.011    | **0.222**  |
+| ParlaSent-test        |  366 | 0.686 ± 0.012    | **0.668**  |
+| ParlaSpeech-matched † |  295 | –                | **0.891**  |
 
 Seed 42 is the publishable checkpoint. It is the best of the 5 seeds on the
 primary deployment anchor (ROG-asr-full: F1_3 = 0.467 vs seed-pool mean 0.437),
@@ -203,8 +203,8 @@ All numbers on **full ROG** test splits unless noted.
 
 | Model                                                             | ROG-gold-full | ROG-gold-2s | ROG-asr-full | ParlaSent-test | ParlaSpeech-matched † |
 |-------------------------------------------------------------------|--------------:|------------:|-------------:|---------------:|----------------------:|
-| `classla/xlm-r-parlasent` (0-shot)                                | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ |
-| XLM-R-Large fine-tuned (GA, e8/lr4e-6, seed 42) ‡                 | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ |
+| `classla/xlm-r-parlasent` (0-shot)                                | 0.184 | 0.341 | 0.113 | 0.773 | 1.000 † |
+| XLM-R-Large fine-tuned (GA, e8/lr4e-6, seed 42) ‡                 | 0.258 | 0.383 | 0.175 | 0.464 | – |
 | Gemini Flash 0-shot, isolated (W=0, OR text, gold) §              | 0.353 |   –   |     – |     – |     – |
 | Gemini Flash 0-shot, W=20 context (OR text, gold) §               | **0.464** |   –   |     – |     – |     – |
 | Gemini Flash 0-shot, W=40 context (OR text, Chirp-3 ASR) §        |     – |   –   | **0.397** |     – |     – |
@@ -267,9 +267,9 @@ words per side, `[SPK*] / [TARGET]` markers (built by
 | Train input   | ROG-gold-full | ROG-gold-2s | ROG-asr-full | ParlaSent-test | ParlaSpeech-matched † |
 |---------------|--------------:|------------:|-------------:|---------------:|----------------------:|
 | GOLD (W = 0)  | **0.255** | **0.416** | **0.222** | 0.668 | 0.891 |
-| GOLD_CTXW10   | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ |
-| GOLD_CTXW20   | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ |
-| GOLD_CTXW30   | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ | _ρ-TBD_ |
+| GOLD_CTXW10   | 0.225 | 0.397 | 0.214 | 0.712 | – |
+| GOLD_CTXW20   | 0.223 | 0.411 | 0.184 | 0.735 | – |
+| GOLD_CTXW30   | 0.238 | 0.425 | 0.180 | 0.703 | – |
 | _Flash 0-shot, gold, W=0_  | _0.353_ |   –   |   –   |     – |     – |
 | _Flash 0-shot, gold, W=10_ | _0.447_ |   –   |   –   |     – |     – |
 | _Flash 0-shot, gold, W=20_ | _0.464_ |   –   |   –   |     – |     – |
