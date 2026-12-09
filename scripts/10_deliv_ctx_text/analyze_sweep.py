@@ -74,8 +74,25 @@ def _scan_cells(sweep_dir: Path, name_filter=None):
     return cells
 
 
+def _resolved_alias(summary):
+    """Map display source name -> actual key in summary.metrics_by_test.
+
+    CTX_EVAL_OVERRIDES swaps e.g. `rog_dia_full` -> `rog_dia_full_ctxw20_sep`
+    at eval time, so the metrics are stored under the resolved name while the
+    report wants the display name. Pair cfg.eval_sources with resolved_eval_sources
+    to recover the mapping. Pre-override summaries (no resolved_eval_sources
+    field) fall through to identity."""
+    cfg_sources = summary.get("config", {}).get("eval_sources", []) or []
+    resolved = summary.get("resolved_eval_sources") or cfg_sources
+    if len(cfg_sources) == len(resolved):
+        return dict(zip(cfg_sources, resolved))
+    return {}
+
+
 def _metric(summary, src, metric):
-    return summary.get("metrics_by_test", {}).get(src, {}).get(metric)
+    alias = _resolved_alias(summary)
+    actual = alias.get(src, src)
+    return summary.get("metrics_by_test", {}).get(actual, {}).get(metric)
 
 
 def _fmt(v):
