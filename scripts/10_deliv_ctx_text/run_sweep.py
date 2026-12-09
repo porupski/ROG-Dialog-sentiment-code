@@ -6,20 +6,21 @@ as commented-out `def block_X(): ...` definitions, with a `# RETIRED
 YYYY-MM-DD` header and a one-line outcome, so the full arc of what was tried
 is readable from this file alone.
 
-Active block: E — champion-W selection + variance + W-ceiling probe. Three
-parts, run in order via --parts (default: all three):
-  E1 = noise bar on W=30 (seeds 1337, 2024 at e4)
-  E2 = epoch probe on W=30 (e8, e10 at seed 42)
-  E3 = W-ceiling probe (W=40, W=50 at e4 seed 42)
+Active block: F — W-ceiling continuation + 5-seed completion + LR probe +
+short-window probe. Four parts, run in order via --parts (default: all):
+  F1 = W-ceiling continuation — W=40, 50, 80 at e4 seed 42
+  F2 = 5-seed completion      — W=30 at e4, seeds 7 and 99
+  F3 = LR probe               — W=30 at e4 seed 42, lr ∈ {4e-6, 1.6e-5}
+  F4 = short-window probe     — W=3, W=5 at e4 seed 42
 
 Usage (from repo root, on remote):
   python3 scripts/10_deliv_ctx_text/run_sweep.py --dry-run
   python3 scripts/10_deliv_ctx_text/run_sweep.py --gpu 4
-  python3 scripts/10_deliv_ctx_text/run_sweep.py --parts E1 --gpu 4
-  python3 scripts/10_deliv_ctx_text/run_sweep.py --parts E1 E2 --gpu 4
+  python3 scripts/10_deliv_ctx_text/run_sweep.py --parts F1 --gpu 4
+  python3 scripts/10_deliv_ctx_text/run_sweep.py --parts F1 F2 --gpu 4
 
-E3 needs the W=40 and W=50 SEP JSONLs built first (both gold and asr); the
-pre-flight check prints the four prep commands if any are missing.
+F1 needs the W=40/50/80 SEP JSONLs built first; F4 needs W=3/5; both gold
+AND asr. Pre-flight check prints the prep commands if any are missing.
 
 Outputs land under runs_10/sweep_<stamp>/; combined log at sweep.log.
 
@@ -50,15 +51,32 @@ RUN LOG (append-only):
     specialized on the CTX input format; not a regression for
     deployment on CTX-rendered dialog.
 
-  Block E — queued 2026-12-09, 6 cells, ~5-6 h total on a single H100.
-    E1 (2 cells, ~1.5 h): noise bar — W=30 e4 lr8e-6 × seeds {1337, 2024}.
-      Confirms the W=30 win across seeds, defends it against a seed-42 fluke.
-    E2 (2 cells, ~2.5 h): epoch probe — W=30 lr8e-6 s42 × epochs {8, 10}.
-      Tests whether e4 is leaving lift on the table now that the input
-      format is new (max_length 320, model has to re-learn the structure).
-    E3 (2 cells, ~1.5 h): W-ceiling — W={40, 50} e4 lr8e-6 s42.
-      Monotonic W=10->30 trend might extend; W=40/50 tests whether we're
-      still gaining or if W=30 was the knee. Uses the same max_length=320.
+  Block E — queued 2026-12-09, 6 cells, 1h52m wall. Output:
+    runs_10/sweep_20261209_163112/.
+    E1 noise bar (W=30 e4 × seeds 1337, 2024) SUCCEEDED. Three-seed mean
+    (incl. s42 from 2026-12-09): ROG-gold-full F1_3 = 0.602 ± 0.033,
+    ROG-asr-full F1_3 = 0.514 ± 0.029. Both well above W=0 baseline
+    (0.487 / 0.467). s2024 was the weak seed (0.557 / 0.477) — real
+    seed sensitivity; 5-seed noise bar justified (F2 below).
+    E2 epoch probe (W=30, e8+e10, s42) SUCCEEDED. e4 is converged:
+    e8 and e10 trail e4 by 0.01 on F1_3 and lose 0.01-0.03 on ρ (best-
+    epoch restore likely picks ~e3-4). e4 stays the recipe.
+    E3 W-ceiling (W=40, W=50) FAILED exit 2 — engine had no
+    GOLD_CTXW40_SEP / GOLD_CTXW50_SEP in TRAIN_INPUTS (added here via
+    SUPPORTED_CTX_WS). Migrated to Block F1 with W=80 added.
+
+  Block F — queued 2026-12-09, 9 cells, ~6-7 h total on a single H100.
+    F1 W-ceiling: W={40, 50, 80} e4 lr8e-6 s42. Resumes E3 with W=80
+      added — monotonic W=10->30 trend might extend further. Same
+      max_length=320 (word accumulator at W=80 ~250 tokens Slovenian).
+    F2 5-seed completion: W=30 e4 lr8e-6 × seeds {7, 99}. With the
+      existing s42/1337/2024 gives a 5-seed noise bar matching the
+      headline W=0 model's seed set.
+    F3 LR probe: W=30 e4 s42 × lr ∈ {4e-6, 1.6e-5}. Covers the half-
+      decade both sides of 8e-6 in case CTX training's optimal LR
+      drifts from the bare-text champion.
+    F4 Short-window probe: W={3, 5} e4 s42. Tests the handover's
+      "very short windows (W ≤ 5)" idea.
 """
 from __future__ import annotations
 
@@ -83,37 +101,83 @@ BASELINE_SEED = 42
 MAX_LENGTH = 320   # covers W<=50 (word accumulator; ~160 tokens for Slovenian)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
+# ─── RETIRED 2026-12-09 ─────────────────────────────────────────────────────
 # Block E — champion-W selection + variance + W-ceiling probe.
+#   E1 (noise bar W=30 seeds 1337/2024) OK; E2 (epoch probe e8/e10) OK;
+#   E3 (W-ceiling 40/50) FAILED exit 2 due to engine registration gap.
+#   See RUN LOG header for the per-part outcome; the W=40/50 cells live
+#   on in Block F1.
+#
+# BLOCK_E1_CHAMPION_W = 30
+# BLOCK_E1_EPOCHS     = 4
+# BLOCK_E1_SEEDS      = [1337, 2024]
+# BLOCK_E2_CHAMPION_W = 30
+# BLOCK_E2_SEED       = BASELINE_SEED
+# BLOCK_E2_EPOCHS     = [8, 10]
+# BLOCK_E3_WS         = [40, 50]
+# BLOCK_E3_EPOCHS     = 4
+# BLOCK_E3_SEED       = BASELINE_SEED
+#
+# def block_E1_noisebar():
+#     return [_ctx_cell(BLOCK_E1_CHAMPION_W, BLOCK_E1_EPOCHS, s, "E1")
+#             for s in BLOCK_E1_SEEDS]
+#
+# def block_E2_epochprobe():
+#     return [_ctx_cell(BLOCK_E2_CHAMPION_W, e, BLOCK_E2_SEED, "E2")
+#             for e in BLOCK_E2_EPOCHS]
+#
+# def block_E3_wceiling():
+#     return [_ctx_cell(W, BLOCK_E3_EPOCHS, BLOCK_E3_SEED, "E3")
+#             for W in BLOCK_E3_WS]
+#
+# def block_E(parts):
+#     cells = []
+#     if "E1" in parts: cells.extend(block_E1_noisebar())
+#     if "E2" in parts: cells.extend(block_E2_epochprobe())
+#     if "E3" in parts: cells.extend(block_E3_wceiling())
+#     return cells
 # ─────────────────────────────────────────────────────────────────────────────
 
-# E1: noise bar for the champion W (W=30) at the base recipe.
-BLOCK_E1_CHAMPION_W = 30
-BLOCK_E1_EPOCHS     = 4
-BLOCK_E1_SEEDS      = [1337, 2024]
 
-# E2: epoch probe on the champion W at the base seed.
-BLOCK_E2_CHAMPION_W = 30
-BLOCK_E2_SEED       = BASELINE_SEED
-BLOCK_E2_EPOCHS     = [8, 10]
+# ─────────────────────────────────────────────────────────────────────────────
+# Block F — W-ceiling continuation + 5-seed completion + LR probe +
+#           short-window probe.
+# ─────────────────────────────────────────────────────────────────────────────
 
-# E3: W-ceiling probe. Monotonic W=10->30 in the 2026-12-09 sweep suggests
-# more context may still help. Re-use the base recipe and seed so these are
-# comparable to the 2026-12-09 cells.
-BLOCK_E3_WS         = [40, 50]
-BLOCK_E3_EPOCHS     = 4
-BLOCK_E3_SEED       = BASELINE_SEED
+# F1: resume E3 and extend. W=80 is the new ceiling probe — word accumulator
+# at W=80 ~ 160 words per rendering ~ 240 tokens Slovenian; still fits 320.
+BLOCK_F1_WS           = [40, 50, 80]
+BLOCK_F1_EPOCHS       = 4
+BLOCK_F1_SEED         = BASELINE_SEED
+
+# F2: complete the 5-seed noise bar matching the W=0 headline's seed set
+# (42, 1337, 2024, 7, 99). Have 42/1337/2024 already; this adds 7 and 99.
+BLOCK_F2_CHAMPION_W   = 30
+BLOCK_F2_EPOCHS       = 4
+BLOCK_F2_SEEDS_EXTRA  = [7, 99]
+
+# F3: LR probe around the inherited 8e-6 at the champion W.
+BLOCK_F3_CHAMPION_W   = 30
+BLOCK_F3_EPOCHS       = 4
+BLOCK_F3_SEED         = BASELINE_SEED
+BLOCK_F3_LRS          = [4e-6, 1.6e-5]
+
+# F4: the handover's "very short windows (W ≤ 5)" idea.
+BLOCK_F4_WS           = [3, 5]
+BLOCK_F4_EPOCHS       = 4
+BLOCK_F4_SEED         = BASELINE_SEED
 
 
-def _ctx_cell(W, epochs, seed, part):
-    tag = f"{part}_parlasent_GOLD_ctxw{W}_sep_e{epochs}_lr8e-6_s{seed}"
+def _ctx_cell(W, epochs, seed, part, lr=LR):
+    lr_tag = f"{lr:g}".replace("e-0", "e-")
+    tag = f"{part}_parlasent_GOLD_ctxw{W}_sep_e{epochs}_lr{lr_tag}_s{seed}"
     return {
-        "block": "E", "part": part, "tag": tag,
+        "block": "F", "part": part, "tag": tag,
         "args": [
             "--backbone", BACKBONE,
             "--train-input", f"GOLD_CTXW{W}_SEP",
             "--epochs", str(epochs),
-            "--lr", str(LR),
+            "--lr", str(lr),
             "--seed", str(seed),
             "--max-length", str(MAX_LENGTH),
             "--run-tag", tag,
@@ -121,34 +185,41 @@ def _ctx_cell(W, epochs, seed, part):
     }
 
 
-def block_E1_noisebar():
-    return [_ctx_cell(BLOCK_E1_CHAMPION_W, BLOCK_E1_EPOCHS, s, "E1")
-            for s in BLOCK_E1_SEEDS]
+def block_F1_wceiling():
+    return [_ctx_cell(W, BLOCK_F1_EPOCHS, BLOCK_F1_SEED, "F1")
+            for W in BLOCK_F1_WS]
 
 
-def block_E2_epochprobe():
-    return [_ctx_cell(BLOCK_E2_CHAMPION_W, e, BLOCK_E2_SEED, "E2")
-            for e in BLOCK_E2_EPOCHS]
+def block_F2_5seed():
+    return [_ctx_cell(BLOCK_F2_CHAMPION_W, BLOCK_F2_EPOCHS, s, "F2")
+            for s in BLOCK_F2_SEEDS_EXTRA]
 
 
-def block_E3_wceiling():
-    return [_ctx_cell(W, BLOCK_E3_EPOCHS, BLOCK_E3_SEED, "E3")
-            for W in BLOCK_E3_WS]
+def block_F3_lrprobe():
+    return [_ctx_cell(BLOCK_F3_CHAMPION_W, BLOCK_F3_EPOCHS,
+                      BLOCK_F3_SEED, "F3", lr=lr)
+            for lr in BLOCK_F3_LRS]
 
 
-def block_E(parts):
-    """Compose Block E from the requested parts (ordered E1 -> E2 -> E3)."""
+def block_F4_shortw():
+    return [_ctx_cell(W, BLOCK_F4_EPOCHS, BLOCK_F4_SEED, "F4")
+            for W in BLOCK_F4_WS]
+
+
+def block_F(parts):
+    """Compose Block F from the requested parts (ordered F1 -> F2 -> F3 -> F4)."""
     cells = []
-    if "E1" in parts: cells.extend(block_E1_noisebar())
-    if "E2" in parts: cells.extend(block_E2_epochprobe())
-    if "E3" in parts: cells.extend(block_E3_wceiling())
+    if "F1" in parts: cells.extend(block_F1_wceiling())
+    if "F2" in parts: cells.extend(block_F2_5seed())
+    if "F3" in parts: cells.extend(block_F3_lrprobe())
+    if "F4" in parts: cells.extend(block_F4_shortw())
     return cells
 
 
 BLOCKS = {
-    "E": block_E,
+    "F": block_F,
 }
-ALL_PARTS = ["E1", "E2", "E3"]
+ALL_PARTS = ["F1", "F2", "F3", "F4"]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -159,9 +230,10 @@ ALL_PARTS = ["E1", "E2", "E3"]
 
 def _required_ws(parts):
     ws = set()
-    if "E1" in parts: ws.add(BLOCK_E1_CHAMPION_W)
-    if "E2" in parts: ws.add(BLOCK_E2_CHAMPION_W)
-    if "E3" in parts: ws.update(BLOCK_E3_WS)
+    if "F1" in parts: ws.update(BLOCK_F1_WS)
+    if "F2" in parts: ws.add(BLOCK_F2_CHAMPION_W)
+    if "F3" in parts: ws.add(BLOCK_F3_CHAMPION_W)
+    if "F4" in parts: ws.update(BLOCK_F4_WS)
     return sorted(ws)
 
 
@@ -221,7 +293,7 @@ def main():
     ap.add_argument("--gpu", default=None,
                     help="Value for CUDA_VISIBLE_DEVICES (e.g. 4). Default: inherit env.")
     ap.add_argument("--parts", nargs="*", default=ALL_PARTS, choices=ALL_PARTS,
-                    help=f"Subset of block E to run. Default: all ({ALL_PARTS}).")
+                    help=f"Subset of the active block to run. Default: all ({ALL_PARTS}).")
     ap.add_argument("--dry-run", action="store_true",
                     help="Print the cell list and exit without running anything.")
     ap.add_argument("--out", default=None,
@@ -230,7 +302,7 @@ def main():
 
     out_dir = Path(args.out) if args.out else (RUNS_DIR / f"sweep_{STAMP}")
     log_path = out_dir / "sweep.log"
-    cells = BLOCKS["E"](args.parts)
+    cells = BLOCKS["F"](args.parts)
 
     missing = _check_data_present(args.parts)
     if missing:
@@ -255,7 +327,7 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     with tee_to(log_path):
         t0 = dt.datetime.now()
-        print(f"Block E sweep — start {t0.isoformat()}")
+        print(f"Block F sweep — start {t0.isoformat()}")
         print(f"  engine : {ENGINE.relative_to(ROOT)}")
         print(f"  root   : {out_dir}")
         print(f"  log    : {log_path}")

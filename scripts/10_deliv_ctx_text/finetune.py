@@ -137,51 +137,24 @@ SOURCES = {
         "path": "data/parlaspeech_v4_si_matched_to_rog.jsonl",
         "reader": _reader_parlaspeech_matched,
     },
-    # Context-windowed gold ROG, rendered with native </s> separators.
-    # Built by data_prep/prep_rog_context_sep.py --W {10,20,30}.
-    "rog_dia_full_ctxw10_sep": {
-        "path": "data/rog_dialog_v2_instance_ctxw10_sep.jsonl",
-        "reader": _reader_rog_full,
-    },
-    "rog_dia_full_ctxw20_sep": {
-        "path": "data/rog_dialog_v2_instance_ctxw20_sep.jsonl",
-        "reader": _reader_rog_full,
-    },
-    "rog_dia_full_ctxw30_sep": {
-        "path": "data/rog_dialog_v2_instance_ctxw30_sep.jsonl",
-        "reader": _reader_rog_full,
-    },
-    # 2s duration filter applied downstream to the gold _sep JSONLs — same
-    # input file, different reader.
-    "rog_dia_2s_ctxw10_sep": {
-        "path": "data/rog_dialog_v2_instance_ctxw10_sep.jsonl",
-        "reader": _reader_rog_2s,
-    },
-    "rog_dia_2s_ctxw20_sep": {
-        "path": "data/rog_dialog_v2_instance_ctxw20_sep.jsonl",
-        "reader": _reader_rog_2s,
-    },
-    "rog_dia_2s_ctxw30_sep": {
-        "path": "data/rog_dialog_v2_instance_ctxw30_sep.jsonl",
-        "reader": _reader_rog_2s,
-    },
-    # ASR-corpus SEP variants — same renderer, same CTX helpers, run against
-    # rog_dialog_v2_instance_ASR.jsonl (Chirp-3 transcripts). Target text and
-    # neighbour text are both ASR.
-    "rog_dia_full_asr_ctxw10_sep": {
-        "path": "data/rog_dialog_v2_instance_ASR_ctxw10_sep.jsonl",
-        "reader": _reader_rog_full,
-    },
-    "rog_dia_full_asr_ctxw20_sep": {
-        "path": "data/rog_dialog_v2_instance_ASR_ctxw20_sep.jsonl",
-        "reader": _reader_rog_full,
-    },
-    "rog_dia_full_asr_ctxw30_sep": {
-        "path": "data/rog_dialog_v2_instance_ASR_ctxw30_sep.jsonl",
-        "reader": _reader_rog_full,
-    },
 }
 
+
+# ─── CTX registry (auto-generated) ──────────────────────────────────────────
+# One line of config per W value: SOURCES gets three entries (gold/2s/asr),
+# TRAIN_INPUTS gets one (`GOLD_CTXW{W}_SEP`), CTX_EVAL_OVERRIDES gets one
+# mapping that auto-swaps the three ROG eval sources at train time. Add new W
+# values here; no other code change needed. Each new W must have JSONLs built
+# by `data_prep/prep_rog_context_sep.py --W <N> [--corpus asr]`.
+SUPPORTED_CTX_WS = [3, 5, 10, 20, 30, 40, 50, 80]
+
+TRAIN_INPUTS = {
+    # Baselines kept so this package can produce a W=0 reference inside its
+    # own accounting if we ever need one not routed through runs_8/.
+    "GOLD":              ["rog_dia_full"],
+    "ASR":               ["rog_dia_full_asr"],
+    "GA":                ["rog_dia_full", "rog_dia_full_asr"],
+}
 
 # When training on a context-rendered mixture, the matching eval sources are
 # the ones at the SAME W rendered the SAME way. Without this swap, the model
@@ -189,23 +162,25 @@ SOURCES = {
 # utterances — not a test of "does context help" but a test of OOD robustness.
 # PSM and ParlaSent are NOT swapped here (no SEP corpus built for them yet;
 # ParlaSent sentences are standalone — no turn structure to context-render).
-CTX_EVAL_OVERRIDES = {
-    "GOLD_CTXW10_SEP": {
-        "rog_dia_full":     "rog_dia_full_ctxw10_sep",
-        "rog_dia_2s":       "rog_dia_2s_ctxw10_sep",
-        "rog_dia_full_asr": "rog_dia_full_asr_ctxw10_sep",
-    },
-    "GOLD_CTXW20_SEP": {
-        "rog_dia_full":     "rog_dia_full_ctxw20_sep",
-        "rog_dia_2s":       "rog_dia_2s_ctxw20_sep",
-        "rog_dia_full_asr": "rog_dia_full_asr_ctxw20_sep",
-    },
-    "GOLD_CTXW30_SEP": {
-        "rog_dia_full":     "rog_dia_full_ctxw30_sep",
-        "rog_dia_2s":       "rog_dia_2s_ctxw30_sep",
-        "rog_dia_full_asr": "rog_dia_full_asr_ctxw30_sep",
-    },
-}
+CTX_EVAL_OVERRIDES = {}
+
+for _W in SUPPORTED_CTX_WS:
+    _full_src      = f"rog_dia_full_ctxw{_W}_sep"
+    _2s_src        = f"rog_dia_2s_ctxw{_W}_sep"
+    _asr_src       = f"rog_dia_full_asr_ctxw{_W}_sep"
+    _train_input   = f"GOLD_CTXW{_W}_SEP"
+    _gold_jsonl    = f"data/rog_dialog_v2_instance_ctxw{_W}_sep.jsonl"
+    _asr_jsonl     = f"data/rog_dialog_v2_instance_ASR_ctxw{_W}_sep.jsonl"
+    SOURCES[_full_src] = {"path": _gold_jsonl, "reader": _reader_rog_full}
+    SOURCES[_2s_src]   = {"path": _gold_jsonl, "reader": _reader_rog_2s}
+    SOURCES[_asr_src]  = {"path": _asr_jsonl,  "reader": _reader_rog_full}
+    TRAIN_INPUTS[_train_input] = [_full_src]
+    CTX_EVAL_OVERRIDES[_train_input] = {
+        "rog_dia_full":     _full_src,
+        "rog_dia_2s":       _2s_src,
+        "rog_dia_full_asr": _asr_src,
+    }
+del _W, _full_src, _2s_src, _asr_src, _train_input, _gold_jsonl, _asr_jsonl
 
 
 def apply_ctx_eval_overrides(train_input, eval_sources):
@@ -216,19 +191,6 @@ def apply_ctx_eval_overrides(train_input, eval_sources):
     if not overrides:
         return list(eval_sources)
     return [overrides.get(s, s) for s in eval_sources]
-
-
-TRAIN_INPUTS = {
-    # Baselines kept so this package can produce a W=0 reference inside its own
-    # accounting if we ever need one not routed through runs_8/.
-    "GOLD":              ["rog_dia_full"],
-    "ASR":               ["rog_dia_full_asr"],
-    "GA":                ["rog_dia_full", "rog_dia_full_asr"],
-    # The reason this package exists.
-    "GOLD_CTXW10_SEP":   ["rog_dia_full_ctxw10_sep"],
-    "GOLD_CTXW20_SEP":   ["rog_dia_full_ctxw20_sep"],
-    "GOLD_CTXW30_SEP":   ["rog_dia_full_ctxw30_sep"],
-}
 
 
 EVAL_SOURCES_DEFAULT = [
