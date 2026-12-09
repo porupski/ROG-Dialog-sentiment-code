@@ -25,10 +25,22 @@ Cells (all step 7):
   07_parlasent_GOLD_ctxw20_sep_e4_lr8e-6_s42
   07_parlasent_GOLD_ctxw30_sep_e4_lr8e-6_s42
 
-Prerequisite data (run once, before this sweep):
+Prerequisite data (run once, before this sweep). Both gold AND ASR SEP corpora
+are required: each W cell evaluates on rog_dia_full_ctxw{W}_sep (gold),
+rog_dia_2s_ctxw{W}_sep (gold, filtered to 2–20 s), AND
+rog_dia_full_asr_ctxw{W}_sep (ASR) via the CTX_EVAL_OVERRIDES table in
+finetune.py. ParlaSent-test and ParlaSpeech-matched stay bare at eval time
+(no SEP corpus built for them).
+
+  # Gold
   python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 10
   python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 20
   python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 30
+
+  # ASR
+  python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 10 --corpus asr
+  python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 20 --corpus asr
+  python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 30 --corpus asr
 
 Hypothesis-confirmation rule (from the handover):
   - F1_3 on ROG-asr-full stops decreasing with W (ideally lifts).
@@ -115,9 +127,11 @@ def build_cell_list():
 def _check_data_present():
     missing = []
     for W in CONTEXT_WS:
-        p = ROOT / "data" / f"rog_dialog_v2_instance_ctxw{W}_sep.jsonl"
-        if not p.exists():
-            missing.append(p.relative_to(ROOT))
+        gold = ROOT / "data" / f"rog_dialog_v2_instance_ctxw{W}_sep.jsonl"
+        asr  = ROOT / "data" / f"rog_dialog_v2_instance_ASR_ctxw{W}_sep.jsonl"
+        for p in (gold, asr):
+            if not p.exists():
+                missing.append(p.relative_to(ROOT))
     return missing
 
 
@@ -155,6 +169,7 @@ def main():
         print("Build them with:")
         for W in CONTEXT_WS:
             print(f"  python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W {W}")
+            print(f"  python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W {W} --corpus asr")
         if not args.dry_run:
             return 2
 

@@ -28,10 +28,15 @@ distorted by the junk tokens. If this ablation works, F1_3 should stop dropping
 and the Spearman lift should survive.
 
 Usage:
-  # defaults: classla/xlm-r-parlasent tokenizer, W passed on CLI
+  # Gold ROG (default). Output: data/rog_dialog_v2_instance_ctxw{W}_sep.jsonl
   python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 10
   python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 20
   python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 30
+
+  # ASR ROG. Output: data/rog_dialog_v2_instance_ASR_ctxw{W}_sep.jsonl
+  python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 10 --corpus asr
+  python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 20 --corpus asr
+  python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 30 --corpus asr
 """
 from __future__ import annotations
 
@@ -42,7 +47,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent  # scripts/10_deliv_ctx_text/data_prep -> repo root
-CORPUS = ROOT / "data" / "rog_dialog_v2_instance.jsonl"
+DEFAULT_CORPUS = ROOT / "data" / "rog_dialog_v2_instance.jsonl"
+# Known ROG-schema corpora the renderer can run against. --corpus overrides.
+KNOWN_CORPORA = {
+    "gold": ROOT / "data" / "rog_dialog_v2_instance.jsonl",
+    "asr":  ROOT / "data" / "rog_dialog_v2_instance_ASR.jsonl",
+}
 
 # A..Z — covers more distinct speakers than any real ROG window needs.
 SPK_PREFIX = [chr(ord("A") + i) for i in range(26)]
@@ -116,20 +126,27 @@ def main():
     ap.add_argument("--W", type=int, required=True,
                     help="per-side word threshold (10, 20, 30, ...). "
                          "W=0 reproduces the ±1-utterance window.")
+    ap.add_argument("--corpus", default="gold",
+                    help="Source corpus: 'gold' (default, rog_dialog_v2_instance.jsonl), "
+                         "'asr' (rog_dialog_v2_instance_ASR.jsonl), or an explicit JSONL path. "
+                         "Must share the ROG v2 schema (instance_id/file_id/speaker/start_t/end_t/text).")
     ap.add_argument("--backbone", default="classla/xlm-r-parlasent",
                     help="HF slug — used only to read the real sep_token string so "
                          "the renderer never hard-codes '</s>'.")
     ap.add_argument("--out", default=None,
-                    help="Override output JSONL path. Default: "
-                         "data/rog_dialog_v2_instance_ctxw{W}_sep.jsonl")
+                    help="Override output JSONL path. Default is derived from the input "
+                         "corpus filename: <stem>_ctxw{W}_sep.jsonl in the same dir.")
     ap.add_argument("--peek", type=int, default=2,
                     help="Print this many fully rendered + tokenized examples for inspection.")
     args = ap.parse_args()
 
     ctx = _load_ctx_module()
 
-    if not CORPUS.exists():
-        raise SystemExit(f"missing {CORPUS}")
+    corpus_path = KNOWN_CORPORA.get(args.corpus, Path(args.corpus))
+    if not corpus_path.is_absolute():
+        corpus_path = (ROOT / corpus_path).resolve()
+    if not corpus_path.exists():
+        raise SystemExit(f"missing corpus: {corpus_path}")
 
     tok = _load_tokenizer(args.backbone)
     sep_token = tok.sep_token
@@ -139,23 +156,25 @@ def main():
             f"backbone {args.backbone} tokenizer has no sep_token — this renderer "
             f"has no fallback. Use a different backbone or extend the renderer."
         )
+    print(f"corpus        = {corpus_path}")
     print(f"backbone      = {args.backbone}")
     print(f"sep_token     = {sep_token!r}  (id={sep_id})")
 
     rows_in = []
-    with open(CORPUS) as f:
+    with open(corpus_path) as f:
         for line in f:
             r = json.loads(line)
             if (r.get("labels") or {}).get("sentiment") is None:
                 continue
             rows_in.append(r)
-    print(f"Loaded {len(rows_in)} ROG rows with sentiment")
+    print(f"Loaded {len(rows_in)} rows with sentiment")
 
     corpus = ctx.CorpusIndex(rows_in)
 
-    out_path = Path(args.out) if args.out else (
-        ROOT / "data" / f"rog_dialog_v2_instance_ctxw{args.W}_sep.jsonl"
-    )
+    if args.out:
+        out_path = Path(args.out)
+    else:
+        out_path = corpus_path.parent / f"{corpus_path.stem}_ctxw{args.W}_sep.jsonl"
 
     n_hit_prev = n_hit_next = 0
     n_no_prev = n_no_next = 0

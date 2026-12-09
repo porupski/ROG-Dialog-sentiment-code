@@ -151,7 +151,71 @@ SOURCES = {
         "path": "data/rog_dialog_v2_instance_ctxw30_sep.jsonl",
         "reader": _reader_rog_full,
     },
+    # 2s duration filter applied downstream to the gold _sep JSONLs — same
+    # input file, different reader.
+    "rog_dia_2s_ctxw10_sep": {
+        "path": "data/rog_dialog_v2_instance_ctxw10_sep.jsonl",
+        "reader": _reader_rog_2s,
+    },
+    "rog_dia_2s_ctxw20_sep": {
+        "path": "data/rog_dialog_v2_instance_ctxw20_sep.jsonl",
+        "reader": _reader_rog_2s,
+    },
+    "rog_dia_2s_ctxw30_sep": {
+        "path": "data/rog_dialog_v2_instance_ctxw30_sep.jsonl",
+        "reader": _reader_rog_2s,
+    },
+    # ASR-corpus SEP variants — same renderer, same CTX helpers, run against
+    # rog_dialog_v2_instance_ASR.jsonl (Chirp-3 transcripts). Target text and
+    # neighbour text are both ASR.
+    "rog_dia_full_asr_ctxw10_sep": {
+        "path": "data/rog_dialog_v2_instance_ASR_ctxw10_sep.jsonl",
+        "reader": _reader_rog_full,
+    },
+    "rog_dia_full_asr_ctxw20_sep": {
+        "path": "data/rog_dialog_v2_instance_ASR_ctxw20_sep.jsonl",
+        "reader": _reader_rog_full,
+    },
+    "rog_dia_full_asr_ctxw30_sep": {
+        "path": "data/rog_dialog_v2_instance_ASR_ctxw30_sep.jsonl",
+        "reader": _reader_rog_full,
+    },
 }
+
+
+# When training on a context-rendered mixture, the matching eval sources are
+# the ones at the SAME W rendered the SAME way. Without this swap, the model
+# is trained to interpret `A: tgt</s>prev</s>next…` strings and tested on bare
+# utterances — not a test of "does context help" but a test of OOD robustness.
+# PSM and ParlaSent are NOT swapped here (no SEP corpus built for them yet;
+# ParlaSent sentences are standalone — no turn structure to context-render).
+CTX_EVAL_OVERRIDES = {
+    "GOLD_CTXW10_SEP": {
+        "rog_dia_full":     "rog_dia_full_ctxw10_sep",
+        "rog_dia_2s":       "rog_dia_2s_ctxw10_sep",
+        "rog_dia_full_asr": "rog_dia_full_asr_ctxw10_sep",
+    },
+    "GOLD_CTXW20_SEP": {
+        "rog_dia_full":     "rog_dia_full_ctxw20_sep",
+        "rog_dia_2s":       "rog_dia_2s_ctxw20_sep",
+        "rog_dia_full_asr": "rog_dia_full_asr_ctxw20_sep",
+    },
+    "GOLD_CTXW30_SEP": {
+        "rog_dia_full":     "rog_dia_full_ctxw30_sep",
+        "rog_dia_2s":       "rog_dia_2s_ctxw30_sep",
+        "rog_dia_full_asr": "rog_dia_full_asr_ctxw30_sep",
+    },
+}
+
+
+def apply_ctx_eval_overrides(train_input, eval_sources):
+    """Swap bare eval sources to the matching SEP variants when the training
+    input is a context-rendered mixture. Non-overridden entries pass through
+    unchanged (e.g. parlasent_sl, parlaspeech_matched)."""
+    overrides = CTX_EVAL_OVERRIDES.get(train_input)
+    if not overrides:
+        return list(eval_sources)
+    return [overrides.get(s, s) for s in eval_sources]
 
 
 TRAIN_INPUTS = {
@@ -195,6 +259,7 @@ class Config:
     run_tag: str | None = None
     keep_model: bool = False
     eval_only: bool = False
+    show_prompt: bool = False
 
 
 def backbone_short(name):
@@ -369,6 +434,65 @@ def build_model_tokenizer(backbone):
     return model, tok
 
 
+def _dump_prompt_samples(cfg, train_rows, test_rows_by_src, tok, run_dir, n_train=2, n_test=2):
+    """Print the first n_train train rows and first n_test rows from each test
+    source, raw text + tokenization. Marks sep_token_id occurrences so the
+    reader can see whether the sep rendering survived tokenization."""
+    sep = tok.sep_token
+    sep_id = tok.sep_token_id
+
+    def _show(label, rows, n):
+        print(f"\n=== {label}  (n={len(rows)}, showing {min(n, len(rows))}) ===")
+        for i, row in enumerate(rows[:n]):
+            text = row["text"]
+            enc = tok(text, add_special_tokens=True, truncation=True,
+                      max_length=cfg.max_length)
+            ids = enc["input_ids"]
+            n_sep_str = text.count(sep) if sep else 0
+            n_sep_ids = sum(1 for tid in ids if tid == sep_id) if sep_id is not None else 0
+            print(f"\n--- sample {i+1}  (instance_id={row.get('instance_id', '?')}) ---")
+            print(f"  gold_scalar = {row['label_scalar']}")
+            print(f"  raw text ({len(text)} chars):")
+            for line_part in text.split(sep) if sep and sep in text else [text]:
+                print(f"    | {line_part}")
+            print(f"  tokenized: n_ids={len(ids)}  n_sep_in_text={n_sep_str}  "
+                  f"n_sep_id_in_ids={n_sep_ids}  (sep_token={sep!r}, sep_id={sep_id})")
+            # Mark sep positions in the id stream for quick visual inspection.
+            marked = ["[SEP]" if tid == sep_id else str(tid) for tid in ids[:60]]
+            if len(ids) > 60:
+                marked.append(f"... (+{len(ids)-60} more)")
+            print(f"  first 60 ids: {marked}")
+
+    print("\n" + "=" * 72)
+    print(f"--show-prompt: cfg.train_input={cfg.train_input}  "
+          f"max_length={cfg.max_length}  backbone={cfg.backbone}")
+    print("=" * 72)
+    if train_rows:
+        _show(f"train sample  (src={train_rows[0].get('source', '?')})", train_rows, n_train)
+    for src_name, rows in test_rows_by_src.items():
+        _show(f"test sample   (src={src_name})", rows, n_test)
+
+    # Also persist the raw samples to disk so a reviewer can diff them later.
+    dump = {
+        "cfg": {"train_input": cfg.train_input, "backbone": cfg.backbone,
+                "max_length": cfg.max_length},
+        "sep_token": sep, "sep_token_id": sep_id,
+        "train_samples": [{"instance_id": r.get("instance_id"),
+                           "source": r.get("source"), "text": r["text"],
+                           "label_scalar": r["label_scalar"]}
+                          for r in train_rows[:n_train]],
+        "test_samples_by_src": {
+            src: [{"instance_id": r.get("instance_id"), "text": r["text"],
+                   "label_scalar": r["label_scalar"]}
+                  for r in rows[:n_test]]
+            for src, rows in test_rows_by_src.items()
+        },
+    }
+    out = run_dir / "prompt_samples.json"
+    out.write_text(json.dumps(dump, indent=2, ensure_ascii=False))
+    print(f"\nWrote {out}")
+
+
 def _log_sep_sanity(train_rows, tok, max_samples=3):
     """For context runs, confirm the rendered </s>s are actually recognized by
     the tokenizer as sep_token_id. Non-fatal — just a loud print."""
@@ -438,6 +562,17 @@ def run(cfg, root, out_dir):
         print(f"  lr={cfg.learning_rate}  batch={cfg.batch_size}x{cfg.grad_accum}  "
               f"epochs={cfg.num_epochs}  seed={cfg.seed}  max_length={cfg.max_length}")
 
+    # Apply CTX eval-source overrides — swap bare ROG eval sources to their
+    # _ctxw{W}_sep siblings when training on a CTX mixture. Logged so the
+    # change is visible in the run output + summary.json.
+    resolved_eval_sources = apply_ctx_eval_overrides(cfg.train_input, cfg.eval_sources)
+    if resolved_eval_sources != list(cfg.eval_sources):
+        print(f"  CTX eval override ({cfg.train_input}):")
+        for before, after in zip(cfg.eval_sources, resolved_eval_sources):
+            marker = "->" if before != after else "  "
+            print(f"    {before:<24} {marker} {after}")
+    cfg_eval_sources_effective = resolved_eval_sources
+
     if cfg.eval_only:
         train_rows, dev_by_src = [], {}
         normalizer = LabelNormalizer()
@@ -451,7 +586,25 @@ def run(cfg, root, out_dir):
         print(f"  best-epoch restore keyed on: {best_metric_key}")
 
     print("  loading test sets...")
+    # Temporarily point cfg.eval_sources at the resolved list for load_test_sets.
+    original_eval_sources = cfg.eval_sources
+    cfg.eval_sources = cfg_eval_sources_effective
     test_rows_by_src = load_test_sets(cfg, root)
+    cfg.eval_sources = original_eval_sources
+
+    if cfg.show_prompt:
+        # Fast path: skip model build. Load tokenizer only, dump first row of
+        # train + each test source, then return — no training, no prediction.
+        from transformers import AutoTokenizer
+        try:
+            tok = AutoTokenizer.from_pretrained(cfg.backbone, use_fast=True)
+        except Exception:
+            tok = AutoTokenizer.from_pretrained(cfg.backbone, use_fast=False)
+        _dump_prompt_samples(cfg, train_rows, test_rows_by_src, tok, run_dir)
+        return {
+            "run_tag": tag, "config": asdict(cfg), "show_prompt": True,
+            "resolved_eval_sources": cfg_eval_sources_effective,
+        }
 
     model, tok = build_model_tokenizer(cfg.backbone)
 
@@ -583,6 +736,8 @@ def run(cfg, root, out_dir):
     summary = {
         "run_tag": tag,
         "config": asdict(cfg),
+        "resolved_eval_sources": cfg_eval_sources_effective,
+        "ctx_eval_override_applied": cfg_eval_sources_effective != list(cfg.eval_sources),
         "train_sources": TRAIN_INPUTS[cfg.train_input] if not cfg.eval_only else [],
         "train_n": len(train_rows),
         "dev_n_by_src": {k: len(v) for k, v in dev_by_src.items()},
@@ -647,6 +802,11 @@ def main():
     p.add_argument("--eval-only", action="store_true")
     p.add_argument("--keep-model", action="store_true",
                    help="Save the trained model to <out>/<tag>/model/ after predict.")
+    p.add_argument("--show-prompt", action="store_true",
+                   help="Load data + tokenizer, print the first train and first test "
+                        "samples for each source (raw text + tokenization + sep-id "
+                        "positions), write prompt_samples.json, and exit without "
+                        "training. Fast path for auditing the CTX render / eval override.")
     args = p.parse_args()
 
     cfg = Config()
@@ -662,13 +822,17 @@ def main():
     if args.best_dev_source is not None: cfg.best_dev_source = args.best_dev_source
     if args.eval_only:                   cfg.eval_only = True
     if args.keep_model:                  cfg.keep_model = True
+    if args.show_prompt:                 cfg.show_prompt = True
     if args.run_tag is not None:         cfg.run_tag = args.run_tag
 
     out_dir = (Path(args.out) if args.out else (ROOT / cfg.out_dir)).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
     summary = run(cfg, ROOT, out_dir)
-    print(f"\nWrote {out_dir / summary['run_tag']}/summary.json")
+    if summary.get("show_prompt"):
+        print(f"\n--show-prompt done; wrote {out_dir / summary['run_tag']}/prompt_samples.json")
+    else:
+        print(f"\nWrote {out_dir / summary['run_tag']}/summary.json")
 
 
 if __name__ == "__main__":

@@ -55,6 +55,38 @@ map) is imported from
 `scripts/2_probe_text/03_run_openrouter_text_context.py` — same `build_window`
 / `CorpusIndex` used by `8_deliv`.
 
+## Train/test must use the SAME rendering (2026-12-08 fix)
+
+The first `runs_10/sweep_20261208_130317` was bugged: training read
+`rog_dialog_v2_instance_ctxw{W}_sep.jsonl` (CTX-rendered text) but
+the engine's eval loop read bare `rog_dialog_v2_instance.jsonl` —
+model was trained to interpret `A: tgt</s>prev</s>next…` strings and
+tested on bare utterances. F1_3 dropped uniformly because the model saw an
+OOD input distribution at eval time, not because context hurts.
+
+The fix lives in two places:
+
+- `data_prep/prep_rog_context_sep.py --corpus asr` now also renders the
+  Chirp-3 ASR corpus (`rog_dialog_v2_instance_ASR.jsonl`) into
+  `rog_dialog_v2_instance_ASR_ctxw{W}_sep.jsonl`, so the ASR eval set has
+  a CTX sibling at every W.
+- `finetune.py` has a `CTX_EVAL_OVERRIDES` table that, when
+  `--train-input GOLD_CTXW{W}_SEP` is set, automatically swaps the three
+  ROG eval sources to their `_ctxw{W}_sep` counterparts. ParlaSent-test
+  stays bare (standalone sentences, no turn structure); ParlaSpeech-matched
+  also stays bare for now (its context corpus — a PSM-schema flavoured
+  renderer that walks the full ParlaSpeech v4 SI parent — is not built
+  yet, and skipping it keeps this pass scoped to "does CTX help ROG?").
+- `finetune.py --show-prompt` loads data + tokenizer, dumps the first
+  train sample and first sample from each test source (raw text +
+  tokenized ids with sep positions marked), writes `prompt_samples.json`,
+  and exits without training. Use it to audit the rendering before every
+  sweep.
+
+The CTX eval override is logged at the top of each run's stdout and
+recorded under `summary.json["resolved_eval_sources"]` +
+`["ctx_eval_override_applied"]` for later audit.
+
 ## Layout
 
 ```
@@ -73,20 +105,40 @@ sweep doesn't collide with the deliverable sweep.
 
 ## Running
 
-### 1. Build the SEP-context JSONLs (once)
+### 1. Build the SEP-context JSONLs (once — both gold AND ASR)
 
 ```bash
+# Gold ROG — used for training AND for eval override on rog_dia_full / rog_dia_2s.
 python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 10
 python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 20
 python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 30
+
+# ASR ROG — used for the eval override on rog_dia_full_asr (deployment surface).
+python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 10 --corpus asr
+python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 20 --corpus asr
+python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W 30 --corpus asr
 ```
 
-Each writes `data/rog_dialog_v2_instance_ctxw{W}_sep.jsonl` and prints a
-sanity-check: how many `</s>` strings appear in the rendered text vs how many
-`sep_token_id`s are in the tokenizer output. These counts must match (modulo
-the trailer `</s>` HF always appends). If they don't, the tokenizer is not
-recognizing `</s>` as the sep token in input text and the renderer needs a
-different approach before training.
+Each writes `data/<stem>_ctxw{W}_sep.jsonl` (where `<stem>` is derived from
+the input corpus filename) and prints a sanity-check: how many `</s>`
+strings appear in the rendered text vs how many `sep_token_id`s are in the
+tokenizer output. These counts must match (modulo the trailer `</s>` HF
+always appends). If they don't, the tokenizer is not recognizing `</s>` as
+the sep token in input text and the renderer needs a different approach
+before training.
+
+### 1a. (Recommended) Audit the prompts before training
+
+```bash
+python3 scripts/10_deliv_ctx_text/finetune.py \
+    --train-input GOLD_CTXW20_SEP --show-prompt \
+    --out runs_10/prompt_audit
+```
+
+Prints the first train sample and the first sample from each resolved test
+source (including the CTX override mapping), with raw text + tokenized ids +
+sep positions marked. Writes `prompt_samples.json` next to the run tag.
+No GPU needed; done in seconds.
 
 ### 2. Run the sweep
 
