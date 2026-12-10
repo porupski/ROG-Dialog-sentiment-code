@@ -141,12 +141,15 @@ SOURCES = {
 
 
 # ─── CTX registry (auto-generated) ──────────────────────────────────────────
-# One line of config per W value: SOURCES gets three entries (gold/2s/asr),
-# TRAIN_INPUTS gets one (`GOLD_CTXW{W}_SEP`), CTX_EVAL_OVERRIDES gets one
-# mapping that auto-swaps the three ROG eval sources at train time. Add new W
-# values here; no other code change needed. Each new W must have JSONLs built
-# by `data_prep/prep_rog_context_sep.py --W <N> [--corpus asr]`.
-SUPPORTED_CTX_WS = [3, 5, 10, 20, 30, 40, 50, 80]
+# One line of config per W value: SOURCES gets four entries
+# (gold/2s/asr/psm), TRAIN_INPUTS gets one (`GOLD_CTXW{W}_SEP`),
+# CTX_EVAL_OVERRIDES gets one mapping that auto-swaps the ROG eval sources
+# at train time plus a soft-swap on PSM. Add new W values HERE — otherwise
+# `--train-input GOLD_CTXW<new>_SEP` fails argparse validation even if the
+# sweep script offers it. Each new W needs JSONLs built by
+# `data_prep/prep_rog_context_sep.py --W <N> [--corpus asr]` (ROG) and
+# optionally `prep_psm_context_sep.py --W <N>` (PSM, soft).
+SUPPORTED_CTX_WS = [3, 5, 10, 20, 30, 40, 50, 80, 100, 120, 160, 200]
 
 TRAIN_INPUTS = {
     # Baselines kept so this package can produce a W=0 reference inside its
