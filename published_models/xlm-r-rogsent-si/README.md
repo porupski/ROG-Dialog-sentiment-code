@@ -125,6 +125,16 @@ output, not clean editorial text.
 Not recommended for: non-Slovenian text; non-conversational formal writing
 (use `classla/xlm-r-parlasent` directly); fine-grained aspect-based sentiment.
 
+> **If you have the neighboring turns, use the context-aware sibling instead.**
+> [`classla/xlm-r-rogsent-ctx-si`](https://huggingface.co/classla/xlm-r-rogsent-ctx-si)
+> is a context-aware fork of this model trained to read a target utterance
+> together with its surrounding turns (joined by `</s>`, target marked by
+> an `A:`/`B:` speaker prefix). On dialogue with available context it lifts
+> F1_3 on ROG-gold-full from 0.487 → 0.63 and nearly doubles Spearman ρ
+> (0.255 → 0.51). This single-utterance model is still the right choice when
+> you're scoring standalone sentences or parliamentary text — the CTX model
+> is worse on those because it specialized on the dialogue input format.
+
 ## Training data
 
 | Source | Rows (train) | Domain | Role |

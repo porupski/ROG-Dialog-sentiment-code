@@ -804,7 +804,34 @@ def main():
                         "samples for each source (raw text + tokenization + sep-id "
                         "positions), write prompt_samples.json, and exit without "
                         "training. Fast path for auditing the CTX render / eval override.")
+    p.add_argument("--gpu", default=None,
+                   help="CUDA device index to use (e.g. '4'). Sets CUDA_VISIBLE_DEVICES "
+                        "before torch imports — the process sees only this GPU as "
+                        "cuda:0. Pass '' (empty string) to force CPU. REQUIRED on a "
+                        "shared box: if neither --gpu nor CUDA_VISIBLE_DEVICES is "
+                        "set, the script hard-fails instead of silently picking "
+                        "GPU 0. --show-prompt skips this check (no model load).")
     args = p.parse_args()
+
+    # GPU pinning — done BEFORE any `import torch` happens inside run(). If
+    # the caller passed --gpu we overwrite CUDA_VISIBLE_DEVICES; otherwise we
+    # require that it was already set in the environment (which is what
+    # run_sweep.py does when launching cells). Silent default-to-GPU-0 is
+    # unsafe on a shared box.
+    import os as _os
+    if args.gpu is not None:
+        _os.environ["CUDA_VISIBLE_DEVICES"] = str(args.gpu)
+        print(f"[gpu] CUDA_VISIBLE_DEVICES set to {args.gpu!r} via --gpu")
+    elif not args.show_prompt:
+        if "CUDA_VISIBLE_DEVICES" not in _os.environ:
+            raise SystemExit(
+                "no GPU selected. Pass --gpu N (e.g. --gpu 4) or export "
+                "CUDA_VISIBLE_DEVICES=N before launching. --gpu '' forces CPU. "
+                "This guard is intentional — a shared GPU box should never "
+                "silently default to GPU 0."
+            )
+        print(f"[gpu] CUDA_VISIBLE_DEVICES inherited from env: "
+              f"{_os.environ['CUDA_VISIBLE_DEVICES']!r}")
 
     cfg = Config()
     cfg = _apply_config_file(cfg, args.config)
