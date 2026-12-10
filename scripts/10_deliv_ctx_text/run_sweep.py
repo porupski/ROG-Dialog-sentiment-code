@@ -423,13 +423,30 @@ def main():
             print(f"Failed cells ({len(failed)}):")
             for t in failed:
                 print(f"  - {t}")
+
+        # Auto-run analyze_sweep.py on this sweep's output so the user never
+        # has to kick it off manually. Best-effort — if it fails or finds no
+        # analyzable cells, the sweep itself still counts as finished. Runs
+        # inside tee_to so the analyzer's output lands in sweep.log too.
+        analyzer = HERE / "analyze_sweep.py"
+        if analyzer.exists():
+            print()
+            print(f"Running analyze_sweep.py on {out_dir.relative_to(ROOT)} ...")
+            try:
+                rc = subprocess.run([sys.executable, str(analyzer), str(out_dir)],
+                                    check=False).returncode
+                if rc != 0:
+                    print(f"  [warn] analyze_sweep.py exited {rc} — "
+                          f"re-run manually: python3 {analyzer.relative_to(ROOT)} "
+                          f"{out_dir.relative_to(ROOT)}")
+                else:
+                    print(f"  report at {(out_dir / '_report' / 'summary.md').relative_to(ROOT)}")
+            except Exception as e:
+                print(f"  [warn] auto-analyze failed: {e!r}")
+
+        if failed:
             return 1
         print("All cells OK.")
-        print()
-        print("Next: `python3 scripts/10_deliv_ctx_text/analyze_sweep.py "
-              f"{out_dir.relative_to(ROOT)}` — report Δ vs the 2026-12-09 "
-              "s42 reference cell (runs_10/sweep_20261209_145801/"
-              "07_parlasent_GOLD_ctxw30_sep_e4_lr8e-6_s42/).")
     return 0
 
 
