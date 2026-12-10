@@ -8,18 +8,33 @@ the target marker. Speakers are collapsed PER-WINDOW: the first distinct
 speaker you pass becomes A, the next becomes B, and so on — these are NOT
 corpus-wide speaker IDs.
 
-Minimal self-contained usage:
+The shipped checkpoint is CAUSAL: training input is prev turns + target,
+with NO next-side context. At deployment the model can only ever see what
+has already been said. If you have future turns, do not pass them — use
+`render_window_prev` for a safe no-future API, or `render_window` with
+`target_index=len(turns)-1` for the same effect.
+
+Minimal self-contained usage (prev-only — safest, matches training):
+
+    from render_context import render_window_prev
+
+    prev_turns = [
+        ("ROG-dialog-0007", "Kaj zdaj,"),
+    ]
+    target = ("ROG-dialog-0007", "si kupila karte za na Sardinijo?")
+    text = render_window_prev(prev_turns, target, sep_token="</s>")
+    # -> "Kaj zdaj,</s>A: si kupila karte za na Sardinijo?"
+
+Lower-level usage with explicit `target_index`:
 
     from render_context import render_window
 
     turns = [
         ("ROG-dialog-0007", "Kaj zdaj,"),                           # prev
         ("ROG-dialog-0007", "si kupila karte za na Sardinijo?"),    # TARGET
-        ("ROG-dialog-0011", "Ne,"),                                 # next
-        ("ROG-dialog-0011", "ko ne znam."),                         # next
     ]
     text = render_window(turns, target_index=1, sep_token="</s>")
-    # -> "Kaj zdaj,</s>A: si kupila karte za na Sardinijo?</s>Ne,</s>ko ne znam."
+    # -> "Kaj zdaj,</s>A: si kupila karte za na Sardinijo?"
 
 And then feed `text` into the model:
 
@@ -113,11 +128,47 @@ def build_turns_from_window(
     target:      the (speaker_id, text) you want scored.
     next_turns:  chronologically ordered context AFTER the target.
                  May be empty if the target is at the end of a session.
+
+    NOTE: the shipped CTX checkpoint was trained prev-only (causal). Passing
+    a non-empty `next_turns` gives the model input it never saw in training
+    AND, more importantly, uses information not available at real deployment
+    time. Prefer `render_window_prev` (next-side-free API) unless you are
+    deliberately doing post-hoc / archive analysis of a completed transcript.
     """
     prev_list = list(prev_turns)
     next_list = list(next_turns)
     turns = prev_list + [target] + next_list
     return turns, len(prev_list)
+
+
+def render_window_prev(
+    prev_turns: Sequence[Turn],
+    target: Turn,
+    sep_token: str = "</s>",
+) -> str:
+    """Prev-only render: the string the shipped CTX checkpoint was trained on.
+
+    Causal by construction — there is no way to accidentally leak future
+    turns through this function. Use this in dialogue systems, streaming
+    transcription, meeting assistants, or any setting where "the next turn"
+    is not yet known at scoring time.
+
+    prev_turns:  chronologically ordered context BEFORE the target. May be
+                 empty if the target is at the start of a session; the
+                 model saw plenty of session-boundary targets in training
+                 (the `no_prev` / `no_both` boundary flags).
+    target:      the (speaker_id, text) you want scored.
+    sep_token:   the tokenizer's sep token string. For XLM-R this is "</s>"
+                 (the default). Read from your tokenizer when in doubt:
+                     AutoTokenizer.from_pretrained(MODEL).sep_token
+
+    Returns the exact string the model expects: prev turns bare, target
+    carrying the collapsed A:/B:/... prefix, joined by `sep_token`. No
+    trailing separator, no next-side content.
+    """
+    prev_list = list(prev_turns)
+    turns = prev_list + [target]
+    return render_window(turns, target_index=len(prev_list), sep_token=sep_token)
 
 
 # A tiny CLI for quick spot-checks.

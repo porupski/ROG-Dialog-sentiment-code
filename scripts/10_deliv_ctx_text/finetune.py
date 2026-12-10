@@ -141,14 +141,25 @@ SOURCES = {
 
 
 # ─── CTX registry (auto-generated) ──────────────────────────────────────────
-# One line of config per W value: SOURCES gets four entries
-# (gold/2s/asr/psm), TRAIN_INPUTS gets one (`GOLD_CTXW{W}_SEP`),
-# CTX_EVAL_OVERRIDES gets one mapping that auto-swaps the ROG eval sources
-# at train time plus a soft-swap on PSM. Add new W values HERE — otherwise
-# `--train-input GOLD_CTXW<new>_SEP` fails argparse validation even if the
-# sweep script offers it. Each new W needs JSONLs built by
-# `data_prep/prep_rog_context_sep.py --W <N> [--corpus asr]` (ROG) and
-# optionally `prep_psm_context_sep.py --W <N>` (PSM, soft).
+# Two parallel families per W value:
+#   *_SEP       — symmetric (prev AND next turns around the target). Includes
+#                 look-ahead and is NOT deployable (future turns don't exist
+#                 at inference time in a streaming dialogue system). Kept
+#                 as an informative CEILING for paper analysis — see the
+#                 runs_10/ sweeps on remote. Not what the shipped CTX
+#                 model trains on from 2026-12-10 onward.
+#   *_PREV_SEP  — causal / prev-only (prev turns + target, nothing after).
+#                 This is the shipped CTX model's training input. Rendered
+#                 by prep_rog_context_prev_sep.py and prep_psm_context_prev_sep.py.
+#
+# Both families register SOURCES, TRAIN_INPUTS, and CTX_EVAL_OVERRIDES entries.
+# Add new W values HERE — argparse choices derive from TRAIN_INPUTS keys, so
+# `--train-input GOLD_CTXW<new>_PREV_SEP` fails validation if <new> isn't listed.
+# Each new W needs the matching JSONLs built first:
+#   prep_rog_context_prev_sep.py --W <N> [--corpus asr]   (ROG prev-only)
+#   prep_psm_context_prev_sep.py --W <N>                  (PSM prev-only, soft)
+# Symmetric variants (prep_rog_context_sep.py etc.) are only needed if you
+# want to re-measure the leaky ceiling.
 SUPPORTED_CTX_WS = [3, 5, 10, 20, 30, 40, 50, 80, 100, 120, 160, 200]
 
 TRAIN_INPUTS = {
@@ -168,6 +179,7 @@ TRAIN_INPUTS = {
 CTX_EVAL_OVERRIDES = {}
 
 for _W in SUPPORTED_CTX_WS:
+    # Symmetric (legacy, look-ahead ceiling).
     _full_src      = f"rog_dia_full_ctxw{_W}_sep"
     _2s_src        = f"rog_dia_2s_ctxw{_W}_sep"
     _asr_src       = f"rog_dia_full_asr_ctxw{_W}_sep"
@@ -187,8 +199,31 @@ for _W in SUPPORTED_CTX_WS:
         "rog_dia_full_asr":    _asr_src,      # hard swap
         "parlaspeech_matched": _psm_src,      # soft swap — see apply_ctx_eval_overrides
     }
+
+    # Prev-only (causal, shipped CTX).
+    _full_src_p    = f"rog_dia_full_ctxw{_W}_prev_sep"
+    _2s_src_p      = f"rog_dia_2s_ctxw{_W}_prev_sep"
+    _asr_src_p     = f"rog_dia_full_asr_ctxw{_W}_prev_sep"
+    _psm_src_p     = f"parlaspeech_matched_ctxw{_W}_prev_sep"
+    _train_input_p = f"GOLD_CTXW{_W}_PREV_SEP"
+    _gold_jsonl_p  = f"data/rog_dialog_v2_instance_ctxw{_W}_prev_sep.jsonl"
+    _asr_jsonl_p   = f"data/rog_dialog_v2_instance_ASR_ctxw{_W}_prev_sep.jsonl"
+    _psm_jsonl_p   = f"data/parlaspeech_v4_si_matched_to_rog_ctxw{_W}_prev_sep.jsonl"
+    SOURCES[_full_src_p] = {"path": _gold_jsonl_p, "reader": _reader_rog_full}
+    SOURCES[_2s_src_p]   = {"path": _gold_jsonl_p, "reader": _reader_rog_2s}
+    SOURCES[_asr_src_p]  = {"path": _asr_jsonl_p,  "reader": _reader_rog_full}
+    SOURCES[_psm_src_p]  = {"path": _psm_jsonl_p,  "reader": _reader_parlaspeech_matched}
+    TRAIN_INPUTS[_train_input_p] = [_full_src_p]
+    CTX_EVAL_OVERRIDES[_train_input_p] = {
+        "rog_dia_full":        _full_src_p,   # hard swap
+        "rog_dia_2s":          _2s_src_p,     # hard swap
+        "rog_dia_full_asr":    _asr_src_p,    # hard swap
+        "parlaspeech_matched": _psm_src_p,    # soft swap
+    }
 del _W, _full_src, _2s_src, _asr_src, _psm_src, _train_input
 del _gold_jsonl, _asr_jsonl, _psm_jsonl
+del _full_src_p, _2s_src_p, _asr_src_p, _psm_src_p, _train_input_p
+del _gold_jsonl_p, _asr_jsonl_p, _psm_jsonl_p
 
 # Swap sources that are conditional on file presence (soft). If the PSM CTX
 # JSONL hasn't been built for a given W, apply_ctx_eval_overrides falls back
@@ -278,7 +313,9 @@ def load_source(src_name, root):
     p = root / meta["path"]
     if not p.exists():
         raise SystemExit(f"missing source JSONL for '{src_name}': {p} — "
-                         f"run data_prep/prep_rog_context_sep.py --W <N> first.")
+                         f"run data_prep/prep_rog_context_prev_sep.py --W <N> "
+                         f"(prev-only, shipped CTX) or data_prep/prep_rog_context_sep.py "
+                         f"(symmetric, legacy ceiling) first.")
     out = []
     for row in _load_jsonl(p):
         rec = meta["reader"](row)
