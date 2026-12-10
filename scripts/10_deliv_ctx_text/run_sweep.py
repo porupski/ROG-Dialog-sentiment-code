@@ -6,10 +6,12 @@ as commented-out `def block_X(): ...` definitions, with a `# RETIRED
 YYYY-MM-DD` header and a one-line outcome, so the full arc of what was tried
 is readable from this file alone.
 
-Active block: H — causal (prev-only) W-sweep that the shipped CTX model
-trains on. One part:
-  H1 = W-sweep prev-only — W ∈ {10, 20, 30, 40, 50, 80, 100} at e4 s42
-       lr8e-6 max_length 320. Picks the causal CTX champion.
+Active block: I — noise bar for the two causal-CTX finalists (W=40 and
+W=100), chosen from Block H1's single-seed sweep. One part:
+  I1 = noise bar prev-only — W ∈ {40, 100} × seeds {1337, 2024, 7, 99}
+       at e4 lr8e-6 max_length 320. Combined with the s42 cells from
+       runs_11/sweep_20261210_161931/ gives a 5-seed noise bar per W
+       for the publishable champion pick.
 
 Pre-flight (--dry-run flags missing JSONLs; non-dry fails if ROG prev-only
 JSONLs are absent, logs a soft fallback for PSM). Build inputs with:
@@ -38,15 +40,23 @@ RUN LOG (append-only):
     product. See runs_10/sweep_20261210_115516/ for the full 3-seed
     symmetric noise bar.
 
-  Block H — queued 2026-12-10. First causal sweep. 7 cells, ~5-6h on
-    one H100. Output under runs_11/sweep_<stamp>/.
+  Block H — queued 2026-12-10, ran as runs_11/sweep_20261210_161931/.
     H1 W-sweep prev-only ({10, 20, 30, 40, 50, 80, 100} @ e4 s42 lr8e-6
-      max_length=320): finds the prev-only W ceiling. Hypothesis is that
-      prev-only lands partway between W=0 and symmetric — the lift is
-      real (reactions, acknowledgments carry signal that the model
-      currently gets for free through next-side leakage), but the
-      ceiling should be a bit lower. Noise bar + --keep-model final cell
-      follow once the champion W is known.
+      max_length=320) COMPLETE. Champion-by-trend: W=100 (best on
+      ROG-gold-full 0.603, ROG-gold-2s 0.658, ROG-asr-full 0.539, PSM
+      0.602, and ρ on ROG-asr-full 0.392). Runner-up: W=40 (ROG-asr-full
+      0.532, ROG-gold-full 0.588 — within 0.007/0.015 of W=100 on both,
+      i.e. inside Block F's seed-σ ≈ 0.028). Prev-only retains ~65-80%
+      of the symmetric W=80 lift across ROG columns (symmetric: 0.631 /
+      0.681 / 0.577; prev-only: 0.603 / 0.658 / 0.539).
+
+  Block I — queued 2026-12-10. Noise bar for the two finalists.
+    I1 W={40, 100} × seeds {1337, 2024, 7, 99} (e4 lr8e-6 max_length=320).
+      8 cells, ~6h on one H100. Combined with the W=40 and W=100 s42
+      cells from Block H1 gives a 5-seed noise bar per W. Champion is
+      whichever W has the higher mean F1_3 on ROG-asr-full (primary dev
+      metric) once the σ is accounted for — W=40 preferred on ties
+      (smaller context budget, more compact deployment).
 """
 from __future__ import annotations
 
@@ -122,26 +132,40 @@ MAX_LENGTH = 320   # prev-only W<=100 fits comfortably in 320 tokens
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Block H — causal (prev-only) W-sweep. Shipped CTX model trains on one of
-# these champions.
+# ─── RETIRED 2026-12-10 ─────────────────────────────────────────────────────
+# Block H — single-seed causal (prev-only) W-sweep. Picked the two finalists
+# for Block I's noise bar. Output: runs_11/sweep_20261210_161931/.
+#
+# BLOCK_H1_WS     = [10, 20, 30, 40, 50, 80, 100]
+# BLOCK_H1_EPOCHS = 4
+# BLOCK_H1_SEED   = BASELINE_SEED
+# BLOCK_H1_MAXLEN = MAX_LENGTH
+#
+# def block_H1_wsweep_prev():
+#     return [_ctx_prev_cell(W, BLOCK_H1_EPOCHS, BLOCK_H1_SEED, "H1",
+#                            max_length=BLOCK_H1_MAXLEN)
+#             for W in BLOCK_H1_WS]
 # ─────────────────────────────────────────────────────────────────────────────
 
-# H1: W sweep prev-only. Same W grid Block F+G explored for the symmetric
-# variant so the two families are directly comparable at the end. max_length
-# 320 fits every prev-only cell up to W=100 — the budget is half the
-# symmetric W=100 window (one side instead of two).
-BLOCK_H1_WS         = [10, 20, 30, 40, 50, 80, 100]
-BLOCK_H1_EPOCHS     = 4
-BLOCK_H1_SEED       = BASELINE_SEED
-BLOCK_H1_MAXLEN     = MAX_LENGTH
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Block I — noise bar for the two prev-only finalists (W=40 and W=100).
+# Combined with the W=40 and W=100 s42 cells from Block H1 (which stay under
+# runs_11/sweep_20261210_161931/) gives a 5-seed noise bar per W.
+# ─────────────────────────────────────────────────────────────────────────────
+
+BLOCK_I1_WS         = [40, 100]
+BLOCK_I1_EPOCHS     = 4
+BLOCK_I1_SEEDS      = [1337, 2024, 7, 99]   # s42 already covered by Block H1
+BLOCK_I1_MAXLEN     = MAX_LENGTH
 
 
 def _ctx_prev_cell(W, epochs, seed, part, lr=LR, max_length=MAX_LENGTH):
+    """Generic prev-only cell builder — shared by every block in this file."""
     lr_tag = f"{lr:g}".replace("e-0", "e-")
     tag = f"{part}_parlasent_GOLD_ctxw{W}_prev_sep_e{epochs}_lr{lr_tag}_s{seed}"
     return {
-        "block": "H", "part": part, "tag": tag,
+        "block": part[0], "part": part, "tag": tag,
         "args": [
             "--backbone", BACKBONE,
             "--train-input", f"GOLD_CTXW{W}_PREV_SEP",
@@ -154,22 +178,23 @@ def _ctx_prev_cell(W, epochs, seed, part, lr=LR, max_length=MAX_LENGTH):
     }
 
 
-def block_H1_wsweep_prev():
-    return [_ctx_prev_cell(W, BLOCK_H1_EPOCHS, BLOCK_H1_SEED, "H1",
-                           max_length=BLOCK_H1_MAXLEN)
-            for W in BLOCK_H1_WS]
+def block_I1_noisebar_prev():
+    return [_ctx_prev_cell(W, BLOCK_I1_EPOCHS, seed, "I1",
+                           max_length=BLOCK_I1_MAXLEN)
+            for W in BLOCK_I1_WS
+            for seed in BLOCK_I1_SEEDS]
 
 
-def block_H(parts):
+def block_I(parts):
     cells = []
-    if "H1" in parts: cells.extend(block_H1_wsweep_prev())
+    if "I1" in parts: cells.extend(block_I1_noisebar_prev())
     return cells
 
 
 BLOCKS = {
-    "H": block_H,
+    "I": block_I,
 }
-ALL_PARTS = ["H1"]
+ALL_PARTS = ["I1"]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -179,7 +204,7 @@ ALL_PARTS = ["H1"]
 
 def _required_ws(parts):
     ws = set()
-    if "H1" in parts: ws.update(BLOCK_H1_WS)
+    if "I1" in parts: ws.update(BLOCK_I1_WS)
     return sorted(ws)
 
 
@@ -262,7 +287,7 @@ def main():
             runs_dir = (ROOT / runs_dir).resolve()
         out_dir = runs_dir / f"sweep_{STAMP}"
     log_path = out_dir / "sweep.log"
-    cells = BLOCKS["H"](args.parts)
+    cells = BLOCKS["I"](args.parts)
 
     missing = _check_data_present(args.parts)
     if missing:
@@ -301,7 +326,7 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     with tee_to(log_path):
         t0 = dt.datetime.now()
-        print(f"Block H sweep — start {t0.isoformat()}")
+        print(f"Block I sweep — start {t0.isoformat()}")
         print(f"  engine : {ENGINE.relative_to(ROOT)}")
         print(f"  root   : {out_dir}")
         print(f"  log    : {log_path}")
