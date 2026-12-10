@@ -175,6 +175,25 @@ def main():
             full_rows_remapped.append(remapped)
     print(f"Loaded {len(full_rows_remapped)} parent-corpus sentences from {ps_full_path.name}")
 
+    # Dedupe by instance_id. ParlaSpeech-SI's parent JSONL has some duplicated
+    # segment ids (e.g. ParlaMint-SI_2011-03-25-SDZ5-Redna-26.seg268.2) from
+    # overlapping re-exports / version merges. CorpusIndex requires uniqueness.
+    # First occurrence wins (stable JSONL ordering).
+    seen = set()
+    deduped = []
+    n_dup = 0
+    for r in full_rows_remapped:
+        iid = r["instance_id"]
+        if iid in seen:
+            n_dup += 1
+            continue
+        seen.add(iid)
+        deduped.append(r)
+    if n_dup:
+        print(f"  deduped {n_dup} duplicate ids in parent corpus "
+              f"(kept {len(deduped)}; first-occurrence wins)")
+    full_rows_remapped = deduped
+
     corpus = ctx.CorpusIndex(full_rows_remapped)
 
     # Load the PSM subset (source of truth for target text + label).
