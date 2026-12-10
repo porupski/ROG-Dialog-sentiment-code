@@ -168,29 +168,61 @@ for _W in SUPPORTED_CTX_WS:
     _full_src      = f"rog_dia_full_ctxw{_W}_sep"
     _2s_src        = f"rog_dia_2s_ctxw{_W}_sep"
     _asr_src       = f"rog_dia_full_asr_ctxw{_W}_sep"
+    _psm_src       = f"parlaspeech_matched_ctxw{_W}_sep"
     _train_input   = f"GOLD_CTXW{_W}_SEP"
     _gold_jsonl    = f"data/rog_dialog_v2_instance_ctxw{_W}_sep.jsonl"
     _asr_jsonl     = f"data/rog_dialog_v2_instance_ASR_ctxw{_W}_sep.jsonl"
+    _psm_jsonl     = f"data/parlaspeech_v4_si_matched_to_rog_ctxw{_W}_sep.jsonl"
     SOURCES[_full_src] = {"path": _gold_jsonl, "reader": _reader_rog_full}
     SOURCES[_2s_src]   = {"path": _gold_jsonl, "reader": _reader_rog_2s}
     SOURCES[_asr_src]  = {"path": _asr_jsonl,  "reader": _reader_rog_full}
+    SOURCES[_psm_src]  = {"path": _psm_jsonl,  "reader": _reader_parlaspeech_matched}
     TRAIN_INPUTS[_train_input] = [_full_src]
     CTX_EVAL_OVERRIDES[_train_input] = {
-        "rog_dia_full":     _full_src,
-        "rog_dia_2s":       _2s_src,
-        "rog_dia_full_asr": _asr_src,
+        "rog_dia_full":        _full_src,     # hard swap
+        "rog_dia_2s":          _2s_src,       # hard swap
+        "rog_dia_full_asr":    _asr_src,      # hard swap
+        "parlaspeech_matched": _psm_src,      # soft swap — see apply_ctx_eval_overrides
     }
-del _W, _full_src, _2s_src, _asr_src, _train_input, _gold_jsonl, _asr_jsonl
+del _W, _full_src, _2s_src, _asr_src, _psm_src, _train_input
+del _gold_jsonl, _asr_jsonl, _psm_jsonl
+
+# Swap sources that are conditional on file presence (soft). If the PSM CTX
+# JSONL hasn't been built for a given W, apply_ctx_eval_overrides falls back
+# to the bare source with a log line instead of raising a "missing file"
+# error at load_source time. PSM was added later than the ROG sources and
+# may not be built for every W.
+SOFT_SWAP_SOURCES = frozenset({"parlaspeech_matched"})
 
 
-def apply_ctx_eval_overrides(train_input, eval_sources):
+def apply_ctx_eval_overrides(train_input, eval_sources, root=None):
     """Swap bare eval sources to the matching SEP variants when the training
     input is a context-rendered mixture. Non-overridden entries pass through
-    unchanged (e.g. parlasent_sl, parlaspeech_matched)."""
+    unchanged (e.g. parlasent_sl — no multi-turn structure to context-render).
+
+    Sources in SOFT_SWAP_SOURCES are only swapped if the target JSONL exists
+    on disk; otherwise the bare source is kept and a one-liner logs the
+    fallback. Hard sources raise at load_source time if missing, which is
+    the intended behaviour: a CTX run on missing ROG CTX data is an
+    inconsistent experiment and should fail loudly."""
+    from pathlib import Path as _Path
+    _root = _Path(root) if root else ROOT
     overrides = CTX_EVAL_OVERRIDES.get(train_input)
     if not overrides:
         return list(eval_sources)
-    return [overrides.get(s, s) for s in eval_sources]
+    result = []
+    for s in eval_sources:
+        swap = overrides.get(s, s)
+        if swap != s and s in SOFT_SWAP_SOURCES:
+            target_path = _root / SOURCES[swap]["path"]
+            if not target_path.exists():
+                print(f"  [ctx-override] {s}: soft-swap target {swap} not built "
+                      f"({target_path.relative_to(_root) if _root in target_path.parents else target_path}); "
+                      f"keeping bare eval.")
+                result.append(s)
+                continue
+        result.append(swap)
+    return result
 
 
 EVAL_SOURCES_DEFAULT = [

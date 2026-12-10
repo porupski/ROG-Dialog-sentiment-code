@@ -6,21 +6,26 @@ as commented-out `def block_X(): ...` definitions, with a `# RETIRED
 YYYY-MM-DD` header and a one-line outcome, so the full arc of what was tried
 is readable from this file alone.
 
-Active block: F — W-ceiling continuation + 5-seed completion + LR probe +
-short-window probe. Four parts, run in order via --parts (default: all):
-  F1 = W-ceiling continuation — W=40, 50, 80 at e4 seed 42
-  F2 = 5-seed completion      — W=30 at e4, seeds 7 and 99
-  F3 = LR probe               — W=30 at e4 seed 42, lr ∈ {4e-6, 1.6e-5}
-  F4 = short-window probe     — W=3, W=5 at e4 seed 42
+Active block: G — final W-ceiling push + W=80 noise bar + PSM-CTX pilot.
+Two parts, run in order via --parts (default: all):
+  G1 = W-ceiling push — W=100 (max_length 384) + W=120 (max_length 512) at e4 s42
+  G2 = W=80 noise bar — seeds 1337, 2024 at e4 (max_length 320)
+
+Every cell in Block G soft-swaps `parlaspeech_matched` to its
+`_ctxw{W}_sep` sibling if the PSM CTX JSONL exists; otherwise eval stays on
+bare PSM and the cell logs the fallback. Build the PSM CTX files first with
+`prep_psm_context_sep.py --W {80,100,120}` to activate the swap.
 
 Usage (from repo root, on remote):
   python3 scripts/10_deliv_ctx_text/run_sweep.py --dry-run
   python3 scripts/10_deliv_ctx_text/run_sweep.py --gpu 4
-  python3 scripts/10_deliv_ctx_text/run_sweep.py --parts F1 --gpu 4
-  python3 scripts/10_deliv_ctx_text/run_sweep.py --parts F1 F2 --gpu 4
+  python3 scripts/10_deliv_ctx_text/run_sweep.py --parts G1 --gpu 4
+  python3 scripts/10_deliv_ctx_text/run_sweep.py --parts G2 --gpu 4
 
-F1 needs the W=40/50/80 SEP JSONLs built first; F4 needs W=3/5; both gold
-AND asr. Pre-flight check prints the prep commands if any are missing.
+G1 needs ROG CTX for W=100, W=120 (gold + asr). G2 needs W=80 (gold + asr,
+already built from Block F1). Pre-flight prints the prep commands for the
+missing ones. PSM CTX is checked SEPARATELY — if missing, the sweep runs
+but logs that PSM eval stays bare.
 
 Outputs land under runs_10/sweep_<stamp>/; combined log at sweep.log.
 
@@ -65,18 +70,37 @@ RUN LOG (append-only):
     GOLD_CTXW40_SEP / GOLD_CTXW50_SEP in TRAIN_INPUTS (added here via
     SUPPORTED_CTX_WS). Migrated to Block F1 with W=80 added.
 
-  Block F — queued 2026-12-09, 9 cells, ~6-7 h total on a single H100.
-    F1 W-ceiling: W={40, 50, 80} e4 lr8e-6 s42. Resumes E3 with W=80
-      added — monotonic W=10->30 trend might extend further. Same
-      max_length=320 (word accumulator at W=80 ~250 tokens Slovenian).
-    F2 5-seed completion: W=30 e4 lr8e-6 × seeds {7, 99}. With the
-      existing s42/1337/2024 gives a 5-seed noise bar matching the
-      headline W=0 model's seed set.
-    F3 LR probe: W=30 e4 s42 × lr ∈ {4e-6, 1.6e-5}. Covers the half-
-      decade both sides of 8e-6 in case CTX training's optimal LR
-      drifts from the bare-text champion.
-    F4 Short-window probe: W={3, 5} e4 s42. Tests the handover's
-      "very short windows (W ≤ 5)" idea.
+  Block F — queued 2026-12-09, 9 cells. Output:
+    runs_10/sweep_20261209_201256/.
+    F1 W-ceiling (W={40, 50, 80}): monotonic improvement on ROG-asr-full
+      F1_3 continues — 0.547 (W=30) -> 0.550 -> 0.559 -> 0.577. W=80 is
+      the current deployment-anchor champion; W ceiling NOT saturated.
+      ROG-gold-full F1_3 plateaus around W=50 (0.641).
+    F2 5-seed completion (s7, s99 at W=30 e4): combined with s42/1337/2024
+      gives a full 5-seed noise bar — ROG-gold-full F1_3 = 0.599 ± 0.032,
+      ROG-asr-full F1_3 = 0.519 ± 0.028. ρ is rock-stable across seeds
+      (σ ≈ 0.01) — F1_3 variance is about threshold placement, ranking
+      quality is tight.
+    F3 LR probe (lr ∈ {4e-6, 1.6e-5} at W=30 s42): all three LRs within
+      0.003 F1_3 of each other. 8e-6 stays.
+    F4 Short-window (W={3, 5} s42): W=3 worse than W=30 by 0.06 F1_3 on
+      gold-full; W=5 matches W=30 on asr-full but loses 0.04 on ρ. Longer
+      context is genuinely better, not noise-averaging.
+
+  Block G — queued 2026-12-09, 4 cells, ~4-5 h total on a single H100.
+    G1 W-ceiling push: W={100 @ max_length=384, 120 @ max_length=512} e4
+      lr8e-6 s42. Tests whether F1 W=80's lead continues or saturates.
+      max_length bumped so the tokenizer doesn't truncate the longer
+      windows (W=100 ~ 300 tokens, W=120 ~ 430 tokens).
+    G2 W=80 noise bar: W=80 e4 lr8e-6 × seeds {1337, 2024}. Combined
+      with F1 s42 gives a 3-seed noise bar for the deployment-anchor
+      candidate. If W=80 holds across seeds AND G1 doesn't beat it,
+      W=80 becomes the publishable champion.
+    Side benefit: Block G is the first run that can actually use the
+    PSM-CTX soft swap. If the user builds parlaspeech_v4_si_matched_
+    to_rog_ctxw{80,100,120}_sep.jsonl first, the eval column for
+    parlaspeech_matched also gets CTX-rendered input — otherwise it
+    falls back to bare with a log note.
 """
 from __future__ import annotations
 
@@ -139,87 +163,114 @@ MAX_LENGTH = 320   # covers W<=50 (word accumulator; ~160 tokens for Slovenian)
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-# ─────────────────────────────────────────────────────────────────────────────
+# ─── RETIRED 2026-12-09 ─────────────────────────────────────────────────────
 # Block F — W-ceiling continuation + 5-seed completion + LR probe +
-#           short-window probe.
+#           short-window probe. See RUN LOG header for per-part outcomes.
+#
+# BLOCK_F1_WS           = [40, 50, 80]
+# BLOCK_F1_EPOCHS       = 4
+# BLOCK_F1_SEED         = BASELINE_SEED
+# BLOCK_F2_CHAMPION_W   = 30
+# BLOCK_F2_EPOCHS       = 4
+# BLOCK_F2_SEEDS_EXTRA  = [7, 99]
+# BLOCK_F3_CHAMPION_W   = 30
+# BLOCK_F3_EPOCHS       = 4
+# BLOCK_F3_SEED         = BASELINE_SEED
+# BLOCK_F3_LRS          = [4e-6, 1.6e-5]
+# BLOCK_F4_WS           = [3, 5]
+# BLOCK_F4_EPOCHS       = 4
+# BLOCK_F4_SEED         = BASELINE_SEED
+#
+# def block_F1_wceiling():
+#     return [_ctx_cell(W, BLOCK_F1_EPOCHS, BLOCK_F1_SEED, "F1")
+#             for W in BLOCK_F1_WS]
+#
+# def block_F2_5seed():
+#     return [_ctx_cell(BLOCK_F2_CHAMPION_W, BLOCK_F2_EPOCHS, s, "F2")
+#             for s in BLOCK_F2_SEEDS_EXTRA]
+#
+# def block_F3_lrprobe():
+#     return [_ctx_cell(BLOCK_F3_CHAMPION_W, BLOCK_F3_EPOCHS,
+#                       BLOCK_F3_SEED, "F3", lr=lr)
+#             for lr in BLOCK_F3_LRS]
+#
+# def block_F4_shortw():
+#     return [_ctx_cell(W, BLOCK_F4_EPOCHS, BLOCK_F4_SEED, "F4")
+#             for W in BLOCK_F4_WS]
+#
+# def block_F(parts):
+#     cells = []
+#     if "F1" in parts: cells.extend(block_F1_wceiling())
+#     if "F2" in parts: cells.extend(block_F2_5seed())
+#     if "F3" in parts: cells.extend(block_F3_lrprobe())
+#     if "F4" in parts: cells.extend(block_F4_shortw())
+#     return cells
 # ─────────────────────────────────────────────────────────────────────────────
 
-# F1: resume E3 and extend. W=80 is the new ceiling probe — word accumulator
-# at W=80 ~ 160 words per rendering ~ 240 tokens Slovenian; still fits 320.
-BLOCK_F1_WS           = [40, 50, 80]
-BLOCK_F1_EPOCHS       = 4
-BLOCK_F1_SEED         = BASELINE_SEED
 
-# F2: complete the 5-seed noise bar matching the W=0 headline's seed set
-# (42, 1337, 2024, 7, 99). Have 42/1337/2024 already; this adds 7 and 99.
-BLOCK_F2_CHAMPION_W   = 30
-BLOCK_F2_EPOCHS       = 4
-BLOCK_F2_SEEDS_EXTRA  = [7, 99]
+# ─────────────────────────────────────────────────────────────────────────────
+# Block G — final W-ceiling push + W=80 noise bar.
+# ─────────────────────────────────────────────────────────────────────────────
 
-# F3: LR probe around the inherited 8e-6 at the champion W.
-BLOCK_F3_CHAMPION_W   = 30
-BLOCK_F3_EPOCHS       = 4
-BLOCK_F3_SEED         = BASELINE_SEED
-BLOCK_F3_LRS          = [4e-6, 1.6e-5]
+# G1: push W beyond Block F's 80. Each cell gets its own max_length so the
+# tokenizer doesn't quietly truncate the longer windows.
+#   W=100: word accumulator up to ~110-130 words/side = ~200-260 words total
+#          + target ≈ 300-400 tokens Slovenian. max_length=384 fits comfortably.
+#   W=120: up to ~130-150 words/side ≈ 350-450 tokens. max_length=512 needed.
+BLOCK_G1_W_MAXLEN   = [(100, 384), (120, 512)]
+BLOCK_G1_EPOCHS     = 4
+BLOCK_G1_SEED       = BASELINE_SEED
 
-# F4: the handover's "very short windows (W ≤ 5)" idea.
-BLOCK_F4_WS           = [3, 5]
-BLOCK_F4_EPOCHS       = 4
-BLOCK_F4_SEED         = BASELINE_SEED
+# G2: W=80 noise bar. F1 gave us the s42 cell; this adds the other 2 seeds
+# of the 3-seed noise bar (we're not aiming for a full 5-seed on W=80, just
+# enough variance to defend the W=80 candidate against seed luck).
+# max_length matches F1's W=80 cell (320) for apples-to-apples.
+BLOCK_G2_CHAMPION_W = 80
+BLOCK_G2_EPOCHS     = 4
+BLOCK_G2_SEEDS      = [1337, 2024]
+BLOCK_G2_MAXLEN     = MAX_LENGTH   # 320
 
 
-def _ctx_cell(W, epochs, seed, part, lr=LR):
+def _ctx_cell(W, epochs, seed, part, lr=LR, max_length=MAX_LENGTH):
     lr_tag = f"{lr:g}".replace("e-0", "e-")
     tag = f"{part}_parlasent_GOLD_ctxw{W}_sep_e{epochs}_lr{lr_tag}_s{seed}"
     return {
-        "block": "F", "part": part, "tag": tag,
+        "block": "G", "part": part, "tag": tag,
         "args": [
             "--backbone", BACKBONE,
             "--train-input", f"GOLD_CTXW{W}_SEP",
             "--epochs", str(epochs),
             "--lr", str(lr),
             "--seed", str(seed),
-            "--max-length", str(MAX_LENGTH),
+            "--max-length", str(max_length),
             "--run-tag", tag,
         ],
     }
 
 
-def block_F1_wceiling():
-    return [_ctx_cell(W, BLOCK_F1_EPOCHS, BLOCK_F1_SEED, "F1")
-            for W in BLOCK_F1_WS]
+def block_G1_wpush():
+    return [_ctx_cell(W, BLOCK_G1_EPOCHS, BLOCK_G1_SEED, "G1", max_length=ml)
+            for W, ml in BLOCK_G1_W_MAXLEN]
 
 
-def block_F2_5seed():
-    return [_ctx_cell(BLOCK_F2_CHAMPION_W, BLOCK_F2_EPOCHS, s, "F2")
-            for s in BLOCK_F2_SEEDS_EXTRA]
+def block_G2_w80noise():
+    return [_ctx_cell(BLOCK_G2_CHAMPION_W, BLOCK_G2_EPOCHS, s, "G2",
+                      max_length=BLOCK_G2_MAXLEN)
+            for s in BLOCK_G2_SEEDS]
 
 
-def block_F3_lrprobe():
-    return [_ctx_cell(BLOCK_F3_CHAMPION_W, BLOCK_F3_EPOCHS,
-                      BLOCK_F3_SEED, "F3", lr=lr)
-            for lr in BLOCK_F3_LRS]
-
-
-def block_F4_shortw():
-    return [_ctx_cell(W, BLOCK_F4_EPOCHS, BLOCK_F4_SEED, "F4")
-            for W in BLOCK_F4_WS]
-
-
-def block_F(parts):
-    """Compose Block F from the requested parts (ordered F1 -> F2 -> F3 -> F4)."""
+def block_G(parts):
+    """Compose Block G from the requested parts (ordered G1 -> G2)."""
     cells = []
-    if "F1" in parts: cells.extend(block_F1_wceiling())
-    if "F2" in parts: cells.extend(block_F2_5seed())
-    if "F3" in parts: cells.extend(block_F3_lrprobe())
-    if "F4" in parts: cells.extend(block_F4_shortw())
+    if "G1" in parts: cells.extend(block_G1_wpush())
+    if "G2" in parts: cells.extend(block_G2_w80noise())
     return cells
 
 
 BLOCKS = {
-    "F": block_F,
+    "G": block_G,
 }
-ALL_PARTS = ["F1", "F2", "F3", "F4"]
+ALL_PARTS = ["G1", "G2"]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -230,11 +281,15 @@ ALL_PARTS = ["F1", "F2", "F3", "F4"]
 
 def _required_ws(parts):
     ws = set()
-    if "F1" in parts: ws.update(BLOCK_F1_WS)
-    if "F2" in parts: ws.add(BLOCK_F2_CHAMPION_W)
-    if "F3" in parts: ws.add(BLOCK_F3_CHAMPION_W)
-    if "F4" in parts: ws.update(BLOCK_F4_WS)
+    if "G1" in parts: ws.update(W for W, _ in BLOCK_G1_W_MAXLEN)
+    if "G2" in parts: ws.add(BLOCK_G2_CHAMPION_W)
     return sorted(ws)
+
+
+def _optional_psm_ws(parts):
+    """Ws for which the PSM CTX JSONL would be used IF built. Checked
+    separately — missing PSM CTX is a soft fallback, not a blocker."""
+    return _required_ws(parts)
 
 
 def _check_data_present(parts):
@@ -302,11 +357,11 @@ def main():
 
     out_dir = Path(args.out) if args.out else (RUNS_DIR / f"sweep_{STAMP}")
     log_path = out_dir / "sweep.log"
-    cells = BLOCKS["F"](args.parts)
+    cells = BLOCKS["G"](args.parts)
 
     missing = _check_data_present(args.parts)
     if missing:
-        print("Missing SEP-context JSONLs for the requested parts:")
+        print("Missing REQUIRED SEP-context JSONLs (ROG gold + ASR):")
         for W, p in missing:
             print(f"  - W={W}  {p}")
         print("Build them with:")
@@ -315,6 +370,22 @@ def main():
             print(f"  python3 scripts/10_deliv_ctx_text/data_prep/prep_rog_context_sep.py --W {W} --corpus asr")
         if not args.dry_run:
             return 2
+
+    # PSM CTX is OPTIONAL — missing files trigger soft fallback at eval time,
+    # but we surface the gap here so the user can choose to build them first
+    # and get CTX PSM numbers in this sweep.
+    psm_missing = []
+    for W in _optional_psm_ws(args.parts):
+        p = ROOT / "data" / f"parlaspeech_v4_si_matched_to_rog_ctxw{W}_sep.jsonl"
+        if not p.exists():
+            psm_missing.append((W, p.relative_to(ROOT)))
+    if psm_missing:
+        print("Optional PSM-CTX JSONLs not built (soft fallback will trigger):")
+        for W, p in psm_missing:
+            print(f"  - W={W}  {p}")
+        print("Build them with (needs the PS-full parent corpus):")
+        for W in sorted({w for w, _ in psm_missing}):
+            print(f"  python3 scripts/10_deliv_ctx_text/data_prep/prep_psm_context_sep.py --W {W}")
 
     if args.dry_run:
         print(f"[dry-run] sweep root: {out_dir}")
@@ -327,7 +398,7 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     with tee_to(log_path):
         t0 = dt.datetime.now()
-        print(f"Block F sweep — start {t0.isoformat()}")
+        print(f"Block G sweep — start {t0.isoformat()}")
         print(f"  engine : {ENGINE.relative_to(ROOT)}")
         print(f"  root   : {out_dir}")
         print(f"  log    : {log_path}")
