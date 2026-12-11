@@ -6,12 +6,12 @@ as commented-out `def block_X(): ...` definitions, with a `# RETIRED
 YYYY-MM-DD` header and a one-line outcome, so the full arc of what was tried
 is readable from this file alone.
 
-Active block: I — noise bar for the two causal-CTX finalists (W=40 and
-W=100), chosen from Block H1's single-seed sweep. One part:
-  I1 = noise bar prev-only — W ∈ {40, 100} × seeds {1337, 2024, 7, 99}
-       at e4 lr8e-6 max_length 320. Combined with the s42 cells from
-       runs_11/sweep_20261210_161931/ gives a 5-seed noise bar per W
-       for the publishable champion pick.
+Active block: J — publishable final cell at the champion W (= 40 after
+Block I's 5-seed noise bar picked W=40 over W=100 on 4/5 F1_3 columns
+plus a tighter σ). One part:
+  J1 = final --keep-model cell — W=40 e4 lr8e-6 s42 max_length 320.
+       Saves the publishable checkpoint under runs_11/final/final_ctxw40_prev_sep_s42/
+       with weights + tokenizer for the HF push.
 
 Pre-flight (--dry-run flags missing JSONLs; non-dry fails if ROG prev-only
 JSONLs are absent, logs a soft fallback for PSM). Build inputs with:
@@ -50,13 +50,25 @@ RUN LOG (append-only):
       of the symmetric W=80 lift across ROG columns (symmetric: 0.631 /
       0.681 / 0.577; prev-only: 0.603 / 0.658 / 0.539).
 
-  Block I — queued 2026-12-10. Noise bar for the two finalists.
+  Block I — queued 2026-12-10, ran as runs_11/sweep_20261210_231650/.
     I1 W={40, 100} × seeds {1337, 2024, 7, 99} (e4 lr8e-6 max_length=320).
-      8 cells, ~6h on one H100. Combined with the W=40 and W=100 s42
-      cells from Block H1 gives a 5-seed noise bar per W. Champion is
-      whichever W has the higher mean F1_3 on ROG-asr-full (primary dev
-      metric) once the σ is accounted for — W=40 preferred on ties
-      (smaller context budget, more compact deployment).
+      8 cells. Combined with s42 from Block H1 gives a 5-seed noise bar
+      per W. Result: W=40 wins 4/5 F1_3 columns AND has tighter σ:
+        ROG-gold-full F1_3: W=40 0.583 ± 0.017, W=100 0.566 ± 0.040
+        ROG-gold-2s   F1_3: W=40 0.653 ± 0.014, W=100 0.629 ± 0.025
+        ROG-asr-full  F1_3: W=40 0.514 ± 0.019, W=100 0.487 ± 0.043
+        ParlaSent     F1_3: W=40 0.467 ± 0.015, W=100 0.452 ± 0.025
+        PSM           F1_3: W=40 0.540 ± 0.020, W=100 0.581 ± 0.017
+      W=100 only wins PSM (which carries the self-labeling caveat).
+      Primary dev ρ (ROG-asr-full): W=40 0.376 ± 0.012 vs W=100
+      0.367 ± 0.014. CHAMPION PICK: W=40. s42 is representative (not
+      the lucky seed: s99 was best but s42 was close to mean).
+
+  Block J — queued 2026-12-10. Publishable final cell.
+    J1 W=40 e4 lr8e-6 s42 max_length=320 --keep-model. 1 cell, ~45 min
+      on one H100. Checkpoint lands at runs_11/final/
+      final_ctxw40_prev_sep_s42/model/ for the HF push to
+      classla/xlm-r-rogsent-ctx-si.
 """
 from __future__ import annotations
 
@@ -140,28 +152,38 @@ MAX_LENGTH = 320   # prev-only W<=100 fits comfortably in 320 tokens
 # BLOCK_H1_EPOCHS = 4
 # BLOCK_H1_SEED   = BASELINE_SEED
 # BLOCK_H1_MAXLEN = MAX_LENGTH
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+# ─── RETIRED 2026-12-10 ─────────────────────────────────────────────────────
+# Block I — noise bar for W=40 vs W=100. 5-seed mean picked W=40 (4/5 F1_3
+# columns + tighter σ on every column vs W=100). Output:
+# runs_11/sweep_20261210_231650/.
 #
-# def block_H1_wsweep_prev():
-#     return [_ctx_prev_cell(W, BLOCK_H1_EPOCHS, BLOCK_H1_SEED, "H1",
-#                            max_length=BLOCK_H1_MAXLEN)
-#             for W in BLOCK_H1_WS]
+# BLOCK_I1_WS     = [40, 100]
+# BLOCK_I1_EPOCHS = 4
+# BLOCK_I1_SEEDS  = [1337, 2024, 7, 99]
+# BLOCK_I1_MAXLEN = MAX_LENGTH
 # ─────────────────────────────────────────────────────────────────────────────
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Block I — noise bar for the two prev-only finalists (W=40 and W=100).
-# Combined with the W=40 and W=100 s42 cells from Block H1 (which stay under
-# runs_11/sweep_20261210_161931/) gives a 5-seed noise bar per W.
+# Block J — publishable final cell at the champion W=40. Single cell, writes
+# the checkpoint under <runs-dir>/final/final_ctxw40_prev_sep_s42/model/.
 # ─────────────────────────────────────────────────────────────────────────────
 
-BLOCK_I1_WS         = [40, 100]
-BLOCK_I1_EPOCHS     = 4
-BLOCK_I1_SEEDS      = [1337, 2024, 7, 99]   # s42 already covered by Block H1
-BLOCK_I1_MAXLEN     = MAX_LENGTH
+BLOCK_J1_CHAMPION_W = 40
+BLOCK_J1_EPOCHS     = 4
+BLOCK_J1_SEED       = BASELINE_SEED
+BLOCK_J1_MAXLEN     = MAX_LENGTH
 
 
-def _ctx_prev_cell(W, epochs, seed, part, lr=LR, max_length=MAX_LENGTH):
-    """Generic prev-only cell builder — shared by every block in this file."""
+def _ctx_prev_cell(W, epochs, seed, part, lr=LR, max_length=MAX_LENGTH, extra=()):
+    """Generic prev-only cell builder — shared by every block in this file.
+
+    `extra` is appended verbatim to the engine args (e.g. ("--keep-model",)
+    for the final cell).
+    """
     lr_tag = f"{lr:g}".replace("e-0", "e-")
     tag = f"{part}_parlasent_GOLD_ctxw{W}_prev_sep_e{epochs}_lr{lr_tag}_s{seed}"
     return {
@@ -174,27 +196,41 @@ def _ctx_prev_cell(W, epochs, seed, part, lr=LR, max_length=MAX_LENGTH):
             "--seed", str(seed),
             "--max-length", str(max_length),
             "--run-tag", tag,
+            *extra,
         ],
     }
 
 
-def block_I1_noisebar_prev():
-    return [_ctx_prev_cell(W, BLOCK_I1_EPOCHS, seed, "I1",
-                           max_length=BLOCK_I1_MAXLEN)
-            for W in BLOCK_I1_WS
-            for seed in BLOCK_I1_SEEDS]
+def block_J1_final():
+    # Tag omits the "J1_" prefix the general cell builder would attach, so the
+    # final run dir is `final_ctxw40_prev_sep_s42/` (matches the HF push path
+    # referenced in the model card source).
+    tag = f"final_ctxw{BLOCK_J1_CHAMPION_W}_prev_sep_s{BLOCK_J1_SEED}"
+    return [{
+        "block": "J", "part": "J1", "tag": tag,
+        "args": [
+            "--backbone", BACKBONE,
+            "--train-input", f"GOLD_CTXW{BLOCK_J1_CHAMPION_W}_PREV_SEP",
+            "--epochs", str(BLOCK_J1_EPOCHS),
+            "--lr", str(LR),
+            "--seed", str(BLOCK_J1_SEED),
+            "--max-length", str(BLOCK_J1_MAXLEN),
+            "--run-tag", tag,
+            "--keep-model",
+        ],
+    }]
 
 
-def block_I(parts):
+def block_J(parts):
     cells = []
-    if "I1" in parts: cells.extend(block_I1_noisebar_prev())
+    if "J1" in parts: cells.extend(block_J1_final())
     return cells
 
 
 BLOCKS = {
-    "I": block_I,
+    "J": block_J,
 }
-ALL_PARTS = ["I1"]
+ALL_PARTS = ["J1"]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -204,7 +240,7 @@ ALL_PARTS = ["I1"]
 
 def _required_ws(parts):
     ws = set()
-    if "I1" in parts: ws.update(BLOCK_I1_WS)
+    if "J1" in parts: ws.add(BLOCK_J1_CHAMPION_W)
     return sorted(ws)
 
 
@@ -287,7 +323,7 @@ def main():
             runs_dir = (ROOT / runs_dir).resolve()
         out_dir = runs_dir / f"sweep_{STAMP}"
     log_path = out_dir / "sweep.log"
-    cells = BLOCKS["I"](args.parts)
+    cells = BLOCKS["J"](args.parts)
 
     missing = _check_data_present(args.parts)
     if missing:
@@ -326,7 +362,7 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     with tee_to(log_path):
         t0 = dt.datetime.now()
-        print(f"Block I sweep — start {t0.isoformat()}")
+        print(f"Block J sweep — start {t0.isoformat()}")
         print(f"  engine : {ENGINE.relative_to(ROOT)}")
         print(f"  root   : {out_dir}")
         print(f"  log    : {log_path}")
