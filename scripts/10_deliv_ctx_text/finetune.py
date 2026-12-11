@@ -607,15 +607,18 @@ def run(cfg, root, out_dir):
             print(f"    {before:<24} {marker} {after}")
     cfg_eval_sources_effective = resolved_eval_sources
 
-    if cfg.eval_only:
-        train_rows, dev_by_src = [], {}
-        normalizer = LabelNormalizer()
-        print("  (eval-only) skipping label normalization — using raw model outputs.")
-    else:
-        print("  loading train + dev...")
-        train_rows, dev_by_src = load_train_dev(cfg, root)
-        normalizer = LabelNormalizer().fit([r["label_scalar"] for r in train_rows])
-        print(f"  train={len(train_rows)}  label_norm: mean={normalizer.mean:.3f} std={normalizer.std:.3f}")
+    # Train rows are loaded in both modes: during training to fit the label
+    # normalizer and to feed the Trainer; in eval-only mode purely to refit
+    # the normalizer so model logits (which live in z-space, since training
+    # used z-scored labels) can be denormalized back to the [0, 5] ParlaSent
+    # scale. Context rendering does not change label_scalar, so any train
+    # source with the same underlying pool reproduces the training mean/std.
+    print("  loading train + dev..." if not cfg.eval_only
+          else "  (eval-only) loading train rows to refit label normalizer...")
+    train_rows, dev_by_src = load_train_dev(cfg, root)
+    normalizer = LabelNormalizer().fit([r["label_scalar"] for r in train_rows])
+    print(f"  train={len(train_rows)}  label_norm: mean={normalizer.mean:.3f} std={normalizer.std:.3f}")
+    if not cfg.eval_only:
         best_metric_key = f"eval_{cfg.best_dev_source}_{cfg.best_metric}"
         print(f"  best-epoch restore keyed on: {best_metric_key}")
 
