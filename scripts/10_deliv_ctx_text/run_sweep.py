@@ -317,6 +317,8 @@ def main():
 
     if args.out:
         out_dir = Path(args.out)
+        if not out_dir.is_absolute():
+            out_dir = (ROOT / out_dir).resolve()
     else:
         runs_dir = Path(args.runs_dir) if args.runs_dir else DEFAULT_RUNS_DIR
         if not runs_dir.is_absolute():

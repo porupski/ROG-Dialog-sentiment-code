@@ -13,6 +13,17 @@ the user message: instead of one isolated utterance, the model sees
 
 and is told to classify ONLY the [TARGET] turn.
 
+CAUSAL / PREV-ONLY MODE (--prev-only):
+  Pass --prev-only to render the window CAUSALLY — only prior turns + target,
+  with NO next-side section. The target is still marked [TARGET] (last line
+  of the prompt) and the system prompt is tweaked to say "preceding turns".
+  This mirrors the fine-tune's prev-only CTX rendering
+  (`xlm-r-rogsent-ctx-si`, W=40) so Flash numbers are directly comparable
+  to the shipped model at matched context budget and matched methodology
+  (no look-ahead leakage). Batches land under
+  runs/batch_<tag>_CTXW<W>_PREV_<stamp>/ so they sort separately from the
+  symmetric batches.
+
 Window construction — WORD-THRESHOLD ACCUMULATOR:
   - Each target in data/subset_174_seed42_v2.jsonl is joined by instance_id to the FULL
     ROG v2 corpus (data/rog_dialog_v2_instance.jsonl). A target missing from the corpus
@@ -292,9 +303,14 @@ def build_window(inst, corpus, context_words):
     }
 
 
-def render_window(win, target_marker):
+def render_window(win, target_marker, causal=False):
     """Render variable-width window as [SPK*] / [NONE] / [TARGET] text lines.
-    Prev side chronological; then target; then next side chronological."""
+    Prev side chronological; then target; then next side chronological.
+
+    If `causal=True`, the next-side block is omitted entirely — no [NONE]
+    placeholder, no next-side turns — and the prompt ends at the target line.
+    Matches the fine-tune's prev-only CTX rendering.
+    """
     lines = []
     if win["prev_items"]:
         for it in win["prev_items"]:
@@ -313,25 +329,37 @@ def render_window(win, target_marker):
     else:
         raise ValueError(target_marker)
 
-    if win["next_items"]:
-        for it in win["next_items"]:
-            lines.append(f"[{it['collapsed_speaker']}] {it['text']}")
-    else:
-        lines.append(NONE_TOKEN)
+    if not causal:
+        if win["next_items"]:
+            for it in win["next_items"]:
+                lines.append(f"[{it['collapsed_speaker']}] {it['text']}")
+        else:
+            lines.append(NONE_TOKEN)
 
     return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- prompts
 
-def system_prompt(class_scheme):
+def system_prompt(class_scheme, causal=False):
     labels = LABELS_6 if class_scheme == "6cls" else LABELS_3
+    if causal:
+        context_sentence = (
+            "You are shown the preceding turns of a conversation followed by "
+            f"ONE final turn marked {TARGET_TOKEN} "
+            f"({NONE_TOKEN} = no preceding turn); classify ONLY the {TARGET_TOKEN} "
+            "turn, using the preceding turns as context.\n"
+        )
+    else:
+        context_sentence = (
+            "You are shown a series of consecutive turns from one conversation "
+            f"({NONE_TOKEN} = no turn in that position); classify ONLY the turn marked "
+            f"{TARGET_TOKEN}, using the other turns as context.\n"
+        )
     return (
         "You classify Slovenian spoken-dialogue utterances by sentiment.\n"
-        "You are shown a series of consecutive turns from one conversation "
-        f"({NONE_TOKEN} = no turn in that position); classify ONLY the turn marked "
-        f"{TARGET_TOKEN}, using the other turns as context.\n"
-        "Choose exactly one label from this list:\n"
+        + context_sentence
+        + "Choose exactly one label from this list:\n"
         + "\n".join(f"- {lbl}" for lbl in labels)
         + "\n\nReply with only the label. No explanation."
     )
@@ -341,17 +369,17 @@ def label_for_scheme(inst, class_scheme):
     return inst["sentiment"] if class_scheme == "6cls" else inst["sentiment_3"]
 
 
-def user_msg(win, target_marker):
-    return "Conversation:\n" + render_window(win, target_marker)
+def user_msg(win, target_marker, causal=False):
+    return "Conversation:\n" + render_window(win, target_marker, causal=causal)
 
 
-def build_messages(win, fewshot, class_scheme, target_marker):
+def build_messages(win, fewshot, class_scheme, target_marker, causal=False):
     """fewshot: list of (example_row, example_window)."""
-    msgs = [{"role": "system", "content": system_prompt(class_scheme)}]
+    msgs = [{"role": "system", "content": system_prompt(class_scheme, causal=causal)}]
     for ex, ex_win in fewshot:
-        msgs.append({"role": "user", "content": user_msg(ex_win, target_marker)})
+        msgs.append({"role": "user", "content": user_msg(ex_win, target_marker, causal=causal)})
         msgs.append({"role": "assistant", "content": label_for_scheme(ex, class_scheme)})
-    msgs.append({"role": "user", "content": user_msg(win, target_marker)})
+    msgs.append({"role": "user", "content": user_msg(win, target_marker, causal=causal)})
     return msgs
 
 
@@ -487,7 +515,8 @@ def run_one(key, cfg, subset, windows, fewshot, out_dir, subset_path, n_examples
             flags[win["boundary_flag"]] += 1
             text = inst["text"]
             gold = label_for_scheme(inst, cfg["class_scheme"])
-            messages = build_messages(win, fewshot_examples, cfg["class_scheme"], cfg["target_marker"])
+            messages = build_messages(win, fewshot_examples, cfg["class_scheme"],
+                                      cfg["target_marker"], causal=cfg.get("causal", False))
 
             if dry_run:
                 status, body, latency_ms, attempts = 200, {"_dry_run": True, "choices": [{"message": {"content": gold}}]}, 0, []
@@ -529,6 +558,7 @@ def run_one(key, cfg, subset, windows, fewshot, out_dir, subset_path, n_examples
                 "context_mode": cfg["context_mode"],
                 "context_words_target": cfg["context_words"],
                 "target_marker": cfg["target_marker"],
+                "causal": cfg.get("causal", False),
                 # --- window fields (new vs 02_) ---
                 "target_instance_id": win["target_instance_id"],
                 "prev_items": win["prev_items"],
@@ -604,6 +634,10 @@ def main():
     ap.add_argument("--context-words", type=int, default=DEFAULT_CONTEXT_WORDS,
                     help="Words accumulated per side before closing. 0 = legacy ±1-utterance window "
                          "(reproduces batch_CTX_20261117_124601).")
+    ap.add_argument("--prev-only", action="store_true",
+                    help="Causal / prev-only rendering: drop the next-side turns, tweak the system "
+                         "prompt to say 'preceding turns', tag batch_id with _PREV. Matches the "
+                         "fine-tune's prev-only CTX rendering (xlm-r-rogsent-ctx-si, W=40).")
     ap.add_argument("--eval-set", default=None,
                     help="Override the eval JSONL (default: data/subset_174_seed42_v2.jsonl). "
                          "Any file in the same flat subset_*_v2 schema is accepted — e.g. "
@@ -668,6 +702,7 @@ def main():
     pieces = []
     if args.eval_tag: pieces.append(args.eval_tag)
     pieces.append(f"CTX{w_tag}")
+    if args.prev_only: pieces.append("PREV")
     if args.test: pieces.append("TEST")
     elif args.dry_run: pieces.append("DRY")
     tag = "_".join(pieces)
@@ -684,6 +719,8 @@ def main():
         if shots_filter and shot not in shots_filter: continue
         if schemes_filter and scheme not in schemes_filter: continue
         run_ctx_slug = "ctx" if W == 0 else f"ctxw{W}"
+        if args.prev_only:
+            run_ctx_slug = f"{run_ctx_slug}_prev"
         configs.append({
             "run_id": f"OR-text-{run_ctx_slug}-{mname}-{shot}-{scheme}",
             "batch_id": batch_id,
@@ -696,6 +733,7 @@ def main():
             "shot_mode": shot,
             "class_scheme": scheme,
             "target_marker": args.target_marker,
+            "causal": args.prev_only,
         })
     if skipped:
         print(f"Skipped {len(skipped)} TASKS rows: {skipped}")
@@ -710,8 +748,10 @@ def main():
         for cfg in configs:
             msgs = build_messages(windows[subset[0]["instance_id"]],
                                   fewshot if cfg["shot_mode"] == "fshot" else [],
-                                  cfg["class_scheme"], cfg["target_marker"])
-            print(f"\n=== {cfg['run_id']} (marker={cfg['target_marker']}) ===")
+                                  cfg["class_scheme"], cfg["target_marker"],
+                                  causal=cfg.get("causal", False))
+            causal_tag = " causal=prev-only" if cfg.get("causal") else ""
+            print(f"\n=== {cfg['run_id']} (marker={cfg['target_marker']}{causal_tag}) ===")
             for m in msgs:
                 print(f"--- {m['role']} ---\n{m['content']}")
         return
@@ -757,6 +797,7 @@ def main():
             "context_mode": ctx_mode,
             "context_words_target": W,
             "target_marker": args.target_marker,
+            "causal": args.prev_only,
             "boundary_flags_full_subset": boundary_dist,
             "n_single_speaker_windows": n_same_spk,
             "n_target_text_mismatch": n_text_mismatch,
