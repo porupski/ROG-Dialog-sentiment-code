@@ -190,10 +190,13 @@ def ingest_or_leaf(leaf_path, host):
     canon = map_or_eval_tag_to_canon(bmeta.get("eval_tag"), bmeta, cfg)
     script = (bmeta.get("argv") or [""])[0] or None
 
+    # `infra` defaults to "openrouter" for historical OR batches. Local-inference
+    # batches (e.g. vLLM-run GaMS from scripts/11_gams_text/) can override by
+    # setting cfg.infra = "vllm-local" (or similar) in batch_meta.
     model_meta = {
         "model_id":        model_id,
         "config_hash":     chash,
-        "infra":           "openrouter",
+        "infra":           cfg.get("infra") or "openrouter",
         "modality":        cfg.get("modality", "text"),
         "openrouter_model": cfg.get("model"),
         "model_name":      cfg.get("model_name"),
