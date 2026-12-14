@@ -34,7 +34,7 @@ try:
 except ImportError as e:
     sys.exit(f"needs scipy / numpy / scikit-learn: {e}")
 
-_6_TO_3 = {0: "negative", 1: "neutral", 2: "neutral",
+_6_TO_3 = {0: "negative", 1: "negative", 2: "neutral",
            3: "neutral", 4: "positive", 5: "positive"}
 
 
@@ -65,8 +65,11 @@ def _metrics(rows):
                 pred3.append(p3)
     out = {"n": len(gold3)}
     if gold3 and pred3:
-        out["macro_f1_3"] = float(f1_score(gold3, pred3, average="macro",
-                                           labels=["negative", "neutral", "positive"]))
+        out["macro_f1_3"] = float(f1_score(
+            gold3, pred3, average="macro",
+            labels=["negative", "neutral", "positive"],
+            zero_division=0,
+        ))
     if len(gs) >= 3:
         rho, _ = spearmanr(gs, ps)
         out["spearman"] = float(rho) if rho == rho else None  # NaN guard
@@ -77,18 +80,28 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--collected", default="collected")
     ap.add_argument("--tol", type=float, default=0.001)
+    ap.add_argument("--include-aux", action="store_true",
+                    help="also verify the _aux/ files (big: parlaspeech_si_full is ~11M rows)")
     args = ap.parse_args()
 
     models_path = os.path.join(args.collected, os.path.basename(MODELS_FILE))
     with open(models_path, encoding="utf-8") as f:
         models = {json.loads(l)["model_id"]: json.loads(l) for l in f if l.strip()}
 
-    # Load every eval file, index rows by model_id
-    rows_by_eval_model = defaultdict(lambda: defaultdict(list))
+    out_rows = []
+    issues = []
+
+    # Process one eval file at a time — accumulate per-model rows in a local
+    # dict, compute metrics, drop the dict before moving to the next eval.
+    # Keeps peak memory bounded to the biggest *single* eval file.
     for canon, rel in EVAL_FILES.items():
+        if not args.include_aux and rel.startswith("collected/_aux"):
+            continue
         path = os.path.join(args.collected, os.path.relpath(rel, "collected"))
         if not os.path.exists(path):
             continue
+
+        by_model = defaultdict(list)
         with open(path, encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
@@ -96,12 +109,13 @@ def main():
                     continue
                 r = json.loads(line)
                 mid = r.get("model_id")
-                if mid:
-                    rows_by_eval_model[canon][mid].append(r)
+                if not mid:
+                    continue
+                by_model[mid].append(r)
 
-    out_rows = []
-    issues = []
-    for canon, by_model in rows_by_eval_model.items():
+        print(f"  {canon}: {len(by_model)} models, {sum(len(v) for v in by_model.values())} rows",
+              file=sys.stderr)
+
         for mid, rows in by_model.items():
             claim = (models.get(mid, {}).get("metric_claim") or {}).get(canon) or {}
             computed = _metrics(rows)
@@ -111,7 +125,7 @@ def main():
                 diff = None
                 if v_claim is not None and v_comp is not None:
                     diff = v_comp - v_claim
-                out_rows.append({
+                row = {
                     "model_id": mid,
                     "eval":     canon,
                     "metric":   metric,
@@ -120,9 +134,12 @@ def main():
                     "v_claim":  v_claim,
                     "v_comp":   v_comp,
                     "diff":     diff,
-                })
+                }
+                out_rows.append(row)
                 if diff is not None and abs(diff) > args.tol:
-                    issues.append(out_rows[-1])
+                    issues.append(row)
+
+        by_model.clear()  # free memory before next eval
 
     report_path = os.path.join(args.collected, "_verify_report.csv")
     issues_path = os.path.join(args.collected, "_verify_issues.csv")

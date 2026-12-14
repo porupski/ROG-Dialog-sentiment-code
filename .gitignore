@@ -13,3 +13,6 @@ docs/ref_results
 published_models
 published_results
 paper
+
+collected
+.vscode

@@ -107,14 +107,33 @@ def config_hash(d, length=8):
 # --- chapter / script attribution --------------------------------------------
 
 _CHAPTER_RE = re.compile(r"scripts/(\d+_[a-z0-9_]+)/")
+_FLAT_SCRIPT_RE = re.compile(r"scripts/0?(\d+)_([a-z0-9_]+?)\.py$")
+
+# Flat-form historic scripts (top-level under scripts/, no subdir) → chapter.
+_FLAT_CHAPTER_MAP = {
+    "run_openrouter_text":  "2_probe_text",
+    "run_openrouter_audio": "3_probe_audio",
+    "run_overnight_text":   "8_deliv_finetune_text",
+    "run_marathon_text":    "8_deliv_finetune_text",
+    "run_epoch_sweep_text": "8_deliv_finetune_text",
+    "analyze_finetune":     "8_deliv_finetune_text",
+    "analyze_probe":        "2_probe_text",
+    "build_text_pack":      "1_data_prep",
+}
 
 
 def guess_chapter(path):
     """Extract the 'scripts/<N>_...' chapter from any path string. None if absent."""
     if not path:
         return None
-    m = _CHAPTER_RE.search(path.replace("\\", "/"))
-    return m.group(1) if m else None
+    p = path.replace("\\", "/")
+    m = _CHAPTER_RE.search(p)
+    if m:
+        return m.group(1)
+    m = _FLAT_SCRIPT_RE.search(p)
+    if m:
+        return _FLAT_CHAPTER_MAP.get(m.group(2))
+    return None
 
 
 def guess_chapter_from_run_folder(folder):

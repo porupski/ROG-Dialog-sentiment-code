@@ -219,8 +219,21 @@ def ingest_or_leaf(leaf_path, host):
         "metric_claim":    {},  # OR batches don't precompute; verify step fills this in
     }
 
+    # OR probes store the final label under `parsed_label` (normalized to the
+    # requested class_scheme). Older/cleaner dumps may also carry pred_3cls /
+    # pred_sent3 etc., so prefer those when present and fall back on parsed_label.
+    scheme = cfg.get("class_scheme")
+
     pred_rows = defaultdict(list)
     for r in _load_jsonl(os.path.join(leaf_path, "predictions.jsonl")):
+        parsed = r.get("parsed_label") if r.get("parse_ok") else None
+        pred_3 = r.get("pred_3cls") or r.get("pred_sent3")
+        pred_6 = r.get("pred_6cls") or r.get("pred_sent6")
+        if parsed is not None:
+            if scheme == "3cls" and pred_3 is None:
+                pred_3 = parsed
+            elif scheme == "6cls" and pred_6 is None:
+                pred_6 = parsed
         pred_rows[canon].append({
             "instance_id":  r.get("instance_id") or r.get("target_instance_id"),
             "model_id":     model_id,
@@ -229,8 +242,8 @@ def ingest_or_leaf(leaf_path, host):
             "gold_3cls":    r.get("gold_sent3") or r.get("gold_3cls")
                             or r.get("gold_for_scheme"),
             "pred_scalar":  r.get("pred_scalar"),
-            "pred_6cls":    r.get("pred_6cls") or r.get("pred_sent6"),
-            "pred_3cls":    r.get("pred_3cls") or r.get("pred_sent3"),
+            "pred_6cls":    pred_6,
+            "pred_3cls":    pred_3,
             "render":       cfg.get("context_mode"),
             "pred_payload": r,  # Ivan's call: keep raw for OR, trim later
         })
