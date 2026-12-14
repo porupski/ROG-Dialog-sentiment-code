@@ -592,9 +592,13 @@ def main():
                     help="Print the first instance's messages per config and exit.")
     # vLLM knobs
     ap.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float16", "auto"])
-    ap.add_argument("--max-model-len", type=int, default=None,
-                    help="Cap vLLM's max_model_len. Default: let vLLM pick from config (128k for Gemma 3). "
-                         "Drop to ~4096 for iso/W=0 to free KV cache for a larger batch.")
+    ap.add_argument("--max-model-len", type=int, default=8192,
+                    help="Cap vLLM's max_model_len. Default: 8192 — comfortably above our "
+                         "longest prompt (fewshot + symmetric CTXW40 + 6cls ~3200 tokens) and "
+                         "leaves most of the 40 GiB A100 for KV cache / batch concurrency. "
+                         "GaMS3-12B's native max is 131072 but reserving KV at that length "
+                         "OOMs at --gpu-memory-utilization 0.9 on an A100-40GB. Raise if you "
+                         "ever push a wider window; drop (e.g. 4096) for even tighter batches.")
     ap.add_argument("--gpu-memory-utilization", type=float, default=0.90)
     ap.add_argument("--tensor-parallel-size", type=int, default=1,
                     help="Shard the model across N GPUs. Default 1 (single-GPU). "
