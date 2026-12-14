@@ -30,7 +30,7 @@ fi
 
 STAMP="$(date +%Y%m%d_%H%M%S)"
 LOGDIR="runs/_sweep_logs/gams3_12b_${STAMP}"
-mkdir -p "$LOGDIR"
+mkdir -p "$LOGDIR" runs_gams
 MASTER="${LOGDIR}/_master.log"
 
 SCRIPT="scripts/11_gams_text/01_run_gams_text.py"
@@ -72,7 +72,7 @@ run_half() {
       cell="${LBL}_${EVAL_KEY}_iso_${SHOT}_${SCHEME}"
       logf="${LOGDIR}/${cell}.log"
       log ">> START cell=${cell}  GPU=${DEV}"
-      if CUDA_VISIBLE_DEVICES="$DEV" python "$SCRIPT" \
+      if CUDA_VISIBLE_DEVICES="$DEV" python "$SCRIPT" --out runs_gams \
             --models "$MODEL_KEY" --shots "$SHOT" --schemes "$SCHEME" \
             --context-words 0 \
             --eval-set "$EVAL_SET" --eval-tag "$ETAG" $EXTRA \
@@ -89,7 +89,7 @@ run_half() {
       cell="${LBL}_${EVAL_KEY}_ctxw${W}_0shot_${SCHEME}"
       logf="${LOGDIR}/${cell}.log"
       log ">> START cell=${cell}  GPU=${DEV}"
-      if CUDA_VISIBLE_DEVICES="$DEV" python "$SCRIPT" \
+      if CUDA_VISIBLE_DEVICES="$DEV" python "$SCRIPT" --out runs_gams \
             --models "$MODEL_KEY" --shots 0shot --schemes "$SCHEME" \
             --context-words "$W" \
             --eval-set "$EVAL_SET" --corpus "$CORPUS" --eval-tag "$ETAG" $EXTRA \
@@ -106,7 +106,7 @@ run_half() {
       cell="${LBL}_${EVAL_KEY}_ctxw40_prev_${SHOT}_${SCHEME}"
       logf="${LOGDIR}/${cell}.log"
       log ">> START cell=${cell}  GPU=${DEV}"
-      if CUDA_VISIBLE_DEVICES="$DEV" python "$SCRIPT" \
+      if CUDA_VISIBLE_DEVICES="$DEV" python "$SCRIPT" --out runs_gams \
             --models "$MODEL_KEY" --shots "$SHOT" --schemes "$SCHEME" \
             --context-words 40 --prev-only \
             --eval-set "$EVAL_SET" --corpus "$CORPUS" --eval-tag "$ETAG" $EXTRA \
